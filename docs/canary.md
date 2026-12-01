@@ -83,11 +83,24 @@ upgrade it, subscribed at Pubgrade:
    sidecar of its own keeps the canary away from the service sidecars and
    their allowed tags, and can be removed without touching them.
 3. Subscribe the sidecar to the repository `pubgrade-canary` at Pubgrade
-   (type `tag`, value `*`). Keep one subscription per site in
-   `CANARY_SITES`: the run fails if the numbers differ, so that no
-   subscription goes unchecked.
+   with type `branch`, value `dev`. The workflow publishes its builds from
+   `dev`, with a branch and no tag, and Pubgrade notifies a subscription
+   only if the build has its type (and its value is `*` or matches): a
+   subscription of type `tag` is never notified, and the run fails with
+   "Pubgrade notified no subscription". Sidecars of services keep type
+   `tag`, value `*`, because release workflows publish from tags. Keep one
+   subscription per site in `CANARY_SITES`: the run fails if the numbers
+   differ, so that no subscription goes unchecked.
 4. Add the site's base URL to `CANARY_SITES`, and start the workflow by hand
    (`gh workflow run canary.yml --repo elixir-cloud-aai/Pubgrade-Sidecar`).
+
+## Where it runs
+
+The sites are the entries of the variable `CANARY_SITES` in the
+environment `canary` (repository settings, Environments). Each site runs
+the canary Deployment, its Service and Route or Ingress, and a sidecar of
+its own in one namespace, usually next to a service whose network and
+registry path it shares. Nothing else in that namespace is touched.
 
 ## Stopping and removing it
 
@@ -95,6 +108,9 @@ upgrade it, subscribed at Pubgrade:
 - Take one site out: remove it from `CANARY_SITES`, then delete its
   subscription at Pubgrade, uninstall its sidecar and delete the canary
   Deployment, Service and Route. Nothing else at the site changes.
+- Pause one site for a moment: scale its canary sidecar to zero replicas
+  (runs fail at that site until it is back); for longer, take it out of
+  `CANARY_SITES` first.
 - A bad canary image keeps the old pod serving (readiness probe,
   `maxUnavailable: 0`); the next run fixes it, or roll back with
   `kubectl rollout undo deployment/pubgrade-canary`.
