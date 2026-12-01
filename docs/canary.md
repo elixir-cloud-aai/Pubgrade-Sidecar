@@ -108,9 +108,16 @@ registry path it shares. Nothing else in that namespace is touched.
 - Take one site out: remove it from `CANARY_SITES`, then delete its
   subscription at Pubgrade, uninstall its sidecar and delete the canary
   Deployment, Service and Route. Nothing else at the site changes.
+- Change sites only while no run is in progress (`gh run list --workflow
+  canary.yml --repo elixir-cloud-aai/Pubgrade-Sidecar --status
+  in_progress` lists none), or disable the workflow first: a run that
+  overlaps the change compares the deliveries with a different
+  `CANARY_SITES` and fails.
 - Pause one site for a moment: scale its canary sidecar to zero replicas
-  (runs fail at that site until it is back); for longer, take it out of
-  `CANARY_SITES` first.
+  (runs fail at that site until it is back). For longer, remove it from
+  `CANARY_SITES` and delete its subscription at Pubgrade, together: a
+  subscription without its site in `CANARY_SITES` fails every run (the
+  numbers differ) and keeps upgrading the site.
 - A bad canary image keeps the old pod serving (readiness probe,
   `maxUnavailable: 0`); the next run fixes it, or roll back with
   `kubectl rollout undo deployment/pubgrade-canary`.
