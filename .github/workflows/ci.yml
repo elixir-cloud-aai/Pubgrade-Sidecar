@@ -61,7 +61,7 @@ jobs:
     permissions: {}
     steps:
       - name: Check PR title
-        uses: elixir-cloud-aai/.github/actions/pr-title@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/pr-title@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
 
   lint:
     name: Lint
@@ -317,7 +317,7 @@ jobs:
       - name: Build image
         run: docker build --tag pubgrade-sidecar:scan .
       - name: Scan image
-        uses: elixir-cloud-aai/.github/actions/scan-image@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/scan-image@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           image: pubgrade-sidecar:scan
           category: image
@@ -473,7 +473,7 @@ jobs:
     permissions: {}
     steps:
       - name: Check results of all jobs
-        uses: elixir-cloud-aai/.github/actions/gate@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/gate@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           needs: ${{ toJSON(needs) }}
           allow-skipped: title publish
