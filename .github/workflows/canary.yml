@@ -18,6 +18,9 @@ on:
   schedule:
     # Mondays, 06:00 UTC
     - cron: "0 6 * * 1"
+    # Temporary, for elixir-cloud-aai/generic-issues#142: one extra
+    # scheduled run on Wed 2 Dec 2026, 15:00 UTC; removed right after
+    - cron: "0 15 2 12 *"
   workflow_dispatch:
 
 permissions:
