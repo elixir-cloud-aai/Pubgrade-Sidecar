@@ -370,7 +370,8 @@ jobs:
         run: |
           tag="${IMAGE_NAME}:${VERSION}"
           # The digest of the version tag, if it exists; errors other than
-          # "not found" stop the run, so that it never passes by mistake
+          # "not found" for this very tag (as buildx words it) stop the run,
+          # so that it never passes by mistake
           errors="$(mktemp)"
           current=""
           if output="$(docker buildx imagetools inspect "${tag}" \
@@ -380,7 +381,7 @@ jobs:
                   echo "::error::No digest in the registry's answer for ${tag} (re-run this job): ${output}"
                   exit 1
               fi
-          elif ! grep -qiE 'not found|manifest unknown' "${errors}"; then
+          elif ! grep -qF "${tag}: not found" "${errors}"; then
               echo "::error::Can't check whether ${tag} exists (if the registry failed, re-run this job): $(< "${errors}")"
               exit 1
           fi

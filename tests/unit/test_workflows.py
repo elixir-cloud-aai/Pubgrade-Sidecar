@@ -138,12 +138,50 @@ def test_job_permissions() -> None:
             assert "secrets." not in yaml.safe_dump(job), job_id
 
 
-def test_job_order() -> None:
-    """The image is tagged after the scan, and the release created last.
+def test_trigger() -> None:
+    """Only version tags start a release, one run per tag, never canceled."""
+    workflow = _load("release.yml")
+    # YAML 1.1 reads the key `on` as a boolean
+    assert workflow[True] == {"push": {"tags": ["v*"]}}  # type: ignore[index]
+    assert workflow["concurrency"] == {
+        "group": "${{ github.workflow }}-${{ github.ref }}",
+        "cancel-in-progress": False,
+    }
 
-    No job has a condition: `always()` or `!cancelled()` would sign, tag or
-    release an image whose scan failed.
+
+def test_nothing_skipped() -> None:
+    """No job or step has a condition or may fail.
+
+    `always()` or `continue-on-error` would sign, tag or release an image
+    whose scan failed, or skip a check.
     """
+    skips = {"if", "continue-on-error"}
+    for job_id, job in _load("release.yml")["jobs"].items():
+        assert not skips & set(job), job_id
+        for step in job["steps"]:
+            assert not skips & set(step), (job_id, step["name"])
+
+
+def test_prepare_outputs() -> None:
+    """The later jobs get the checked version and commit, and the chart."""
+    assert _load("release.yml")["jobs"]["prepare"]["outputs"] == {
+        "version": "${{ steps.version.outputs.version }}",
+        "prerelease": "${{ steps.version.outputs.prerelease }}",
+        "sha": "${{ steps.release.outputs.sha }}",
+        "chart_file": "${{ steps.chart.outputs.file }}",
+        "chart_sha256": "${{ steps.chart.outputs.sha256 }}",
+    }
+
+
+def test_versions_checked() -> None:
+    """A release fails if the app or the chart has another version."""
+    assert _steps("prepare")["Check app and chart versions"]["run"] == (
+        'python scripts/check_versions.py "${VERSION}" "${CHART_VERSION}"'
+    )
+
+
+def test_job_order() -> None:
+    """The image is tagged after the scan, and the release created last."""
     jobs = _load("release.yml")["jobs"]
     assert {job_id: job.get("needs", []) for job_id, job in jobs.items()} == {
         "prepare": [],
@@ -152,7 +190,6 @@ def test_job_order() -> None:
         "release-image": ["prepare", "push", "scan"],
         "publish": ["prepare", "release-image"],
     }
-    assert not [job_id for job_id, job in jobs.items() if "if" in job]
     assert jobs["publish"]["concurrency"] == {
         "group": "${{ github.workflow }}-publish-release",
         "cancel-in-progress": False,
@@ -187,8 +224,6 @@ def test_pushed_digest_scanned() -> None:
         "upload": "false",
         "fail": "true",
     }
-    for step in jobs["scan"]["steps"]:
-        assert not {"if", "continue-on-error"} & set(step), step["name"]
 
 
 @pytest.mark.parametrize(
@@ -606,8 +641,8 @@ def _docker(cwd: Path, tags: dict[str, str]) -> dict[str, str]:
     """Put a stand-in for `docker` into `bin/`, with a registry of tags.
 
     `buildx imagetools inspect` answers with the digest of a tag, "not found"
-    or, for the digest `error`, another failure, and for `empty`, nothing;
-    `create` sets a tag. Each call is logged to `calls`.
+    or, for the digest `error` or `unrelated`, another failure, and for
+    `empty`, nothing; `create` sets a tag. Each call is logged to `calls`.
 
     Args:
         cwd: Working directory of the step.
@@ -635,6 +670,8 @@ if args[:3] == ["buildx", "imagetools", "inspect"]:
         sys.exit(f"ERROR: {{args[3]}}: not found")
     if digest == "error":
         sys.exit("ERROR: toomanyrequests: rate limit")
+    if digest == "unrelated":
+        sys.exit("ERROR: x509: certificate not found")
     # Warnings on standard error are no part of the answer
     print("WARNING: x", file=sys.stderr)
     if digest != "empty":
@@ -661,6 +698,7 @@ else:
         pytest.param("same", None, id="rerun-failed-jobs"),
         pytest.param(OTHER_DIGEST, "release a new patch version", id="new-digest"),
         pytest.param("error", "rate limit", id="registry-error"),
+        pytest.param("unrelated", "x509", id="unrelated-not-found"),
         pytest.param("empty", "No digest", id="empty-answer"),
         pytest.param("null", "No digest", id="no-digest"),
     ],
