@@ -458,6 +458,15 @@ action. If you run the sidecar or its image outside a cluster, set
 `KUBECONFIG` to the kubeconfig it should use (or to `/dev/null` to run without
 a cluster); otherwise it refuses to start.
 
+## Base image after 0.3.1
+
+Releases after 0.3.1 are built on FOCA 0.25 (image
+`elixircloud/foca:0.25.0-py3.13`) instead of FOCA 0.23, whose base image has
+fixable high vulnerabilities of glibc (CVE-2026-136270), OpenSSL
+(CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). This
+needs no action: the breaking change of FOCA 0.24 concerns access control,
+which the sidecar doesn't use.
+
 ## Upgrading to chart version 0.3.1
 
 Chart 0.3.1 adds the value `imageWait` (`retries: 3` and `interval: 30`, the
