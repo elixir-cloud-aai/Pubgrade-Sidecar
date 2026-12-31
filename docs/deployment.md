@@ -620,5 +620,8 @@ need the Docker Hub secrets `DOCKERHUB_LOGIN` and `DOCKERHUB_TOKEN`
 
 A fork publishes to its own Docker Hub organization once it sets these
 secrets and the Actions variable `DOCKERHUB_ORG` (for the repository or
-organization, not the environment); otherwise it skips publishing. To deploy
+organization, not the environment). Without the variable, CI skips publishing
+images from `dev`, and a version tag fails the release workflow before it
+builds anything (see
+[Versioning and releases](development.md#versioning-and-releases)). To deploy
 a fork's image, set `image.repository` to `<organization>/pubgrade-sidecar`.

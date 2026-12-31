@@ -201,7 +201,7 @@ publishes it last, as the assets of immutable releases can't be changed. If
 that fails, it deletes the draft; if a draft is left all the same, the job
 fails when it is re-run: delete the draft, then re-run the job. A published
 release is never changed: the job then passes only if the release has the same
-curated notes, title, flags and assets. Don't re-run "Release image" once the
+curated notes, title and flags, and the same chart and signature. Don't re-run "Release image" once the
 release is published: it signs the chart anew, and "Publish release" then
 fails, as the published signature differs (the release itself is fine).
 
