@@ -626,6 +626,7 @@ def test_chart_signature_recorded(tmp_path: Path) -> None:
     cosign.write_text(
         "#!/usr/bin/env bash\n"
         '[[ "$1 $2 $3" == "sign-blob --yes --bundle" ]] || exit 2\n'
+        '[[ "$#" -eq 5 && "$5" == "${CHART}" ]] || exit 3\n'
         'printf bundle > "$4"\n'
     )
     cosign.chmod(0o755)
