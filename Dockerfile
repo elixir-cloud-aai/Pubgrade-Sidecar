@@ -11,7 +11,7 @@ FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa
 ## together (`.github/dependabot.yml`; `tests/unit/test_image.py` checks that
 ## they match, and that the Python version is the one `pyproject.toml`
 ## requires)
-FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db18d10cf10d29aa4cd4d2faec5057
+FROM elixircloud/foca:0.25.0-py3.13@sha256:22a5fbd01a67a0bf22f3c4ececd3ba400de78e38788f2522446e1484ced54c3e
 
 ##### METADATA #####
 ## OCI annotations; images built from the FOCA image inherit its own, so all
