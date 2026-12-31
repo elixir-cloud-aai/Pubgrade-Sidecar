@@ -150,16 +150,19 @@ def test_trigger() -> None:
 
 
 def test_nothing_skipped() -> None:
-    """No job or step has a condition or may fail.
+    """No job or step has a condition, may fail or changes the shell.
 
     `always()` or `continue-on-error` would sign, tag or release an image
-    whose scan failed, or skip a check.
+    whose scan failed, or skip a check. The default shell stops at the first
+    command that fails (`bash -e`).
     """
     skips = {"if", "continue-on-error"}
-    for job_id, job in _load("release.yml")["jobs"].items():
-        assert not skips & set(job), job_id
+    workflow = _load("release.yml")
+    assert "defaults" not in workflow
+    for job_id, job in workflow["jobs"].items():
+        assert not (skips | {"defaults"}) & set(job), job_id
         for step in job["steps"]:
-            assert not skips & set(step), (job_id, step["name"])
+            assert not (skips | {"shell"}) & set(step), (job_id, step["name"])
 
 
 def test_prepare_outputs() -> None:
