@@ -18,6 +18,11 @@ from foca.errors import (
 # Explanation of a refused downgrade (`DowngradeRefused`), in the response and
 # in the status report of a delivery that the check before its patch refuses
 DOWNGRADE_DETAIL = "The tag isn't an upgrade of the deployment's; nothing changed."
+# Explanation of a refused tag that isn't a patch release
+# (`PatchReleaseRequired`), in the same places
+PATCH_RELEASE_DETAIL = (
+    "The tag isn't a patch release of the running version; nothing changed."
+)
 
 
 class ImageUnavailable(NotFound):
@@ -50,9 +55,21 @@ class ImageRepositoryMismatch(Conflict):
 class DowngradeRefused(Conflict):
     """Raised when a notification isn't an upgrade.
 
-    Only with `REFUSE_DOWNGRADES`: its tag isn't a higher version than the
-    current tag of each container it would change, or than the tag of a
-    delivery that still waits, or one of these tags isn't a version.
+    With `REFUSE_DOWNGRADES`: its tag isn't a higher version than the current
+    tag of each container it would change, or than the tag of a delivery that
+    still waits, or one of these tags isn't a version. With
+    `PATCH_RELEASES_ONLY`: only for a delivery that still waits.
+    """
+
+    pass
+
+
+class PatchReleaseRequired(Conflict):
+    """Raised when a notification isn't a patch release of the running version.
+
+    Only with `PATCH_RELEASES_ONLY`: its tag isn't a higher patch release of
+    the same minor version as the current tag of each container it would
+    change, or one of these tags isn't a stable release `X.Y.Z`.
     """
 
     pass
@@ -114,6 +131,11 @@ exceptions = {
         "title": "Conflict",
         "status": 409,
         "detail": DOWNGRADE_DETAIL,
+    },
+    PatchReleaseRequired: {
+        "title": "Conflict",
+        "status": 409,
+        "detail": PATCH_RELEASE_DETAIL,
     },
     TagNotAllowed: {
         "title": "Conflict",
