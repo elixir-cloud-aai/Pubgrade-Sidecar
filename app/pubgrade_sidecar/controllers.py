@@ -834,7 +834,9 @@ def _undercuts_waiting(
 
     With `PATCH_RELEASES_ONLY`, a waiting delivery that is no patch release of
     the deployment any more, e.g., after a rollback to an older minor version,
-    can't roll out, so it doesn't count.
+    can't roll out, so it doesn't count. That is judged by the deployment as
+    the notification found it: if it changed since, a delivery may be dropped
+    that could still roll out, but each patch is checked anew.
 
     Args:
         key: Name of the deployment and canonical repository of the image.
@@ -853,7 +855,10 @@ def _undercuts_waiting(
     if waiting_tag == image_tag or _is_upgrade(waiting_tag, image_tag):
         return False
     if _patch_releases_only():
-        current_tags = [_parse_image(old_image)[1] for _, old_image, _ in changes]
+        # Without changes, the containers have the notified tag
+        current_tags = [_parse_image(old_image)[1] for _, old_image, _ in changes] or [
+            image_tag
+        ]
         return all(
             tag == waiting_tag or _is_patch_release(tag, waiting_tag)
             for tag in current_tags

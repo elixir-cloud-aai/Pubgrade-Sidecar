@@ -971,6 +971,29 @@ def test_patch_only_ignores_a_doomed_waiting_delivery(
 
 
 @patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_doomed_delivery_of_a_current_deployment(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that it doesn't block others if its deployment has the tag already."""
+    monkeypatch.setattr(controllers, "_executor", DeferredExecutor())
+    deployments = {
+        "tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.3.0"]),
+        "tesk-worker": deployment("tesk-worker", [f"{REPOSITORY}:1.2.4"]),
+    }
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, "1.3.1")[1] == 202
+        deployments["tesk-api"] = deployment("tesk-api", [f"{REPOSITORY}:1.2.5"])
+        response, code = notify_all(app, "1.2.5")
+    assert code == 202
+    assert [item["name"] for item in response.json["deployments"]] == ["tesk-worker"]
+
+
+@patch(PATCH)
 @patch(READ)
 def test_allowed_tags_and_patch_only_both_apply(
     mock_read: MagicMock,
