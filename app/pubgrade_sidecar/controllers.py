@@ -629,9 +629,9 @@ def _notification() -> tuple[str, str]:
         raise BadRequest
     if _has_tag_or_digest(image_name):
         raise BadRequest
-    _check_allowed_tag(image_tag)
-    # An unknown value refuses every notification, also of a tag in use
+    # An unknown value refuses every notification, whatever its tag
     _patch_releases_only()
+    _check_allowed_tag(image_tag)
     return _parse_image(image_name)[0], image_tag
 
 

@@ -444,7 +444,10 @@ and the sidecar logs a warning with the tag and the running image.
   tags with a suffix (`1.2.1-alpine`, `1.2.1-1`), other spellings (`1.2.01`),
   tags that aren't versions (`latest`) or have another number of segments
   (`1.2`). If a container runs such a tag, no notification changes it: deploy
-  a stable release with Helm first.
+  a stable release with Helm first. A notification of the tag that the
+  containers have already changes nothing and gets a 200, whatever the tag is,
+  unless `allowedTags` refuses it or it would undercut a waiting delivery (see
+  below).
 - **Several containers or deployments:** every container that would change
   must pass; one that doesn't refuses the whole notification, as with
   `refuseDowngrades`.
@@ -491,6 +494,16 @@ change after every upgrade to a new minor version:
    ```bash
    kubectl -n production rollout status deployment/pubgrade-sidecar
    kubectl -n production get deployment pubgrade-sidecar -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+   ```
+
+   The setting applies once the sidecar's old pod is gone: during the rollout,
+   the old and the new pod run side by side for a moment, and the old one still
+   accepts and rolls out what its own settings allow. `allowedTags` covers that
+   moment, so don't change it in the same `helm upgrade`. Before you go on,
+   check that only the new pod is left:
+
+   ```bash
+   kubectl -n production get pods -l app=pubgrade-sidecar
    ```
 
 3. Remove `allowedTags` (or widen it, if it also excludes releases): a pattern

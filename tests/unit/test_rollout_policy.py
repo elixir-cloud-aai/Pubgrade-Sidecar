@@ -1027,6 +1027,7 @@ def test_patch_only_off(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     assert not controllers._patch_releases_only()
 
 
+@pytest.mark.parametrize("pattern", ["", r"2\..*"])
 @pytest.mark.parametrize("notify", [notify_one, notify_all])
 @patch(READ)
 def test_patch_only_unknown_value_refuses_all(
@@ -1035,8 +1036,13 @@ def test_patch_only_unknown_value_refuses_all(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     notify: Any,
+    pattern: str,
 ) -> None:
-    """Test that a misspelt value refuses every notification, and is logged."""
+    """Test that a misspelt value refuses every notification, and is logged.
+
+    Also for a tag that `ALLOWED_TAGS` refuses.
+    """
+    monkeypatch.setenv("ALLOWED_TAGS", pattern)
     monkeypatch.setenv("PATCH_RELEASES_ONLY", "ture")
     with caplog.at_level(logging.ERROR), pytest.raises(InternalServerError):
         notify(app, "1.2.1")
