@@ -128,13 +128,14 @@ still waits for its image. If a deployment gets a higher version while a
 delivery waits, the delivery fails instead of patching it back, and the status
 report's `detail` is the same text.
 
-With `patchReleasesOnly` (in releases after 0.3.1, see [Following the running
-minor version](deployment.md#following-the-running-minor-version)), both calls
-also answer 409 for a tag that isn't a patch release of the version of each
+With `patchReleasesOnly` (since version 4.2.0 of the API, see [Following the
+running minor version](deployment.md#following-the-running-minor-version)), both
+calls also answer 409 for a tag that isn't a patch release of the version of each
 container it would change (`"detail": "The tag isn't a patch release of the
 running version; nothing changed."`), and a delivery fails with the same
 `detail` if that is so when its image is there. A delivery that still waits is
-protected as with `refuseDowngrades`, with the same answer.
+protected as with `refuseDowngrades`, with the same answer, as long as it can
+still roll out.
 
 Since version 3.0.0 of the API, errors are
 [problem details](https://www.rfc-editor.org/rfc/rfc9457)

@@ -1,7 +1,7 @@
 openapi: 3.0.2
 info:
   title: Sidecar service to update deployment on k8s-cluster
-  version: 4.1.0
+  version: 4.2.0
   description: >
     The project is to implement a microservice which would be co-deployed along
     with pubgrade in Kubernetes cluster at deployments to listen for update
@@ -248,8 +248,8 @@ components:
        of each container it would change, or neither the tag of a waiting
        delivery nor a higher version; or `PATCH_RELEASES_ONLY` for a tag
        that isn''t a patch release of the version of each container it would
-       change, or undercuts a waiting delivery in the same way); nothing
-       changed
+       change, or, as with `REFUSE_DOWNGRADES`, is neither the tag of a
+       waiting delivery nor a higher version); nothing changed
        ([RFC 7231](https://tools.ietf.org/html/rfc7231))'
       content:
         application/problem+json:

@@ -774,8 +774,8 @@ def _is_patch_release(old_tag: str | None, new_tag: str) -> bool:
 
     Both must be stable releases with three segments, `X.Y.Z` (or `vX.Y.Z`),
     of the same major and minor version, also for `0.Y.Z`. Pre-releases,
-    post-releases and tags with suffixes are neither patch releases nor have
-    any.
+    post-releases, tags with suffixes and other spellings (e.g., `1.2.01`) are
+    neither patch releases nor have any.
 
     Args:
         old_tag: Current tag, if any.
@@ -785,15 +785,15 @@ def _is_patch_release(old_tag: str | None, new_tag: str) -> bool:
         Whether the new tag is an upgrade (see `_is_upgrade`) that changes
         only the patch version.
     """
-    old, new = _version(old_tag), _version(new_tag)
+    if old_tag is None or not _is_upgrade(old_tag, new_tag):
+        return False
+    old, new = Version(old_tag), Version(new_tag)
     return (
-        old is not None
-        and new is not None
-        and _is_upgrade(old_tag, new_tag)
-        and len(new.release) == 3
+        len(new.release) == 3
         and old.release[:2] == new.release[:2]
-        # Nothing but the release segments
-        and all(str(version) == version.base_version for version in (old, new))
+        # Nothing but the release segments, in their normal spelling
+        and old_tag.removeprefix("v") == old.base_version
+        and new_tag.removeprefix("v") == new.base_version
     )
 
 
@@ -820,7 +820,9 @@ def _check_patch_release(changes: list[tuple[int, str, str]], image_tag: str) ->
             raise PatchReleaseRequired
 
 
-def _undercuts_waiting(key: tuple[str, str], image_tag: str) -> bool:
+def _undercuts_waiting(
+    key: tuple[str, str], image_tag: str, changes: list[tuple[int, str, str]]
+) -> bool:
     """Tell whether a notification would undercut a delivery that waits.
 
     A notification that would end or replace a delivery of the same
@@ -830,9 +832,15 @@ def _undercuts_waiting(key: tuple[str, str], image_tag: str) -> bool:
     The caller holds `_lock`, so that no delivery starts between this check
     and the replacement.
 
+    With `PATCH_RELEASES_ONLY`, a waiting delivery that is no patch release of
+    the deployment any more, e.g., after a rollback to an older minor version,
+    can't roll out, so it doesn't count.
+
     Args:
         key: Name of the deployment and canonical repository of the image.
         image_tag: Tag of the notification.
+        changes: Containers that the notification would change, each with its
+            index, its current and its new image.
 
     Returns:
         Whether a waiting delivery has another tag, of which this one is no
@@ -841,8 +849,16 @@ def _undercuts_waiting(key: tuple[str, str], image_tag: str) -> bool:
     delivery = _deliveries.get(key)
     if delivery is None or delivery.state != "waiting_for_image":
         return False
-    waiting_tag = _parse_image(delivery.image)[1]
-    return waiting_tag != image_tag and not _is_upgrade(waiting_tag, image_tag)
+    waiting_tag = cast(str, _parse_image(delivery.image)[1])
+    if waiting_tag == image_tag or _is_upgrade(waiting_tag, image_tag):
+        return False
+    if _patch_releases_only():
+        current_tags = [_parse_image(old_image)[1] for _, old_image, _ in changes]
+        return all(
+            tag == waiting_tag or _is_patch_release(tag, waiting_tag)
+            for tag in current_tags
+        )
+    return True
 
 
 def _managed_deployments() -> list[Any]:
@@ -917,8 +933,8 @@ def _plan_update(
         repository.
 
     Raises:
-        DowngradeRefused: With `REFUSE_DOWNGRADES`, if any change would be a
-            downgrade (see `_check_upgrade`).
+        DowngradeRefused: With `REFUSE_DOWNGRADES` only, if any change would be
+            a downgrade (see `_check_upgrade`).
         PatchReleaseRequired: With `PATCH_RELEASES_ONLY`, if any change would
             be other than to a patch release (see `_check_patch_release`).
         InternalServerError: If `PATCH_RELEASES_ONLY` has an unknown value.
@@ -940,10 +956,11 @@ def _plan_update(
             image = new_image
     if image is None:
         return None
-    if _refuse_downgrades():
-        _check_upgrade(changes, image_tag)
+    # The stricter check first: every patch release is an upgrade
     if _patch_releases_only():
         _check_patch_release(changes, image_tag)
+    elif _refuse_downgrades():
+        _check_upgrade(changes, image_tag)
     return image, changes
 
 
@@ -981,8 +998,12 @@ def _start_deliveries(
     started = []
     with _lock:
         if refuse and any(
-            _undercuts_waiting((name, image_repo), image_tag) for name, _, _ in plans
+            _undercuts_waiting((name, image_repo), image_tag, changes)
+            for name, _, changes in plans
         ):
+            logger.warning(
+                "Tag %s refused: a delivery of another tag still waits.", image_tag
+            )
             raise DowngradeRefused
         for name, image, changes in plans:
             key = (name, image_repo)

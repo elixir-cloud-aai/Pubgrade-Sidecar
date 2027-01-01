@@ -747,6 +747,11 @@ def test_patch_release_rolls_out(
         ("latest", "1.2.1"),
         (None, "1.2.1"),
         (f"@{DIGEST}", "1.2.1"),
+        # Spelled otherwise than `X.Y.Z` or `vX.Y.Z`
+        ("0.12.0", "0.12.01"),
+        ("0.12.0", "0.012.1"),
+        ("1.2.0", "V1.2.1"),
+        ("1.02.0", "1.2.1"),
         # Not three segments
         ("1.2", "1.3"),
         ("1", "2"),
@@ -902,6 +907,7 @@ def test_patch_only_notifications_do_not_add_up(
     app: Flask,
     patch_only: None,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     notify: Any,
 ) -> None:
     """Test that a waiting patch release opens no way to another minor.
@@ -919,8 +925,49 @@ def test_patch_only_notifications_do_not_add_up(
         for tag in ("1.2.0", "1.2.1"):
             with pytest.raises(DowngradeRefused):
                 notify(app, tag)
+            assert f"Tag {tag} refused" in caplog.text
         assert controllers._deliveries[("tesk-api", REPOSITORY)] is waiting
         assert notify(app, "1.2.10")[1] == 202
+
+
+@pytest.mark.parametrize("refuse_downgrades", ["true", "false"])
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_ignores_a_doomed_waiting_delivery(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    monkeypatch: pytest.MonkeyPatch,
+    refuse_downgrades: str,
+) -> None:
+    """Test that after a rollback, a delivery of the newer minor blocks nothing.
+
+    It can't roll out any more; while it still could, it stays protected.
+    """
+    monkeypatch.setenv("REFUSE_DOWNGRADES", refuse_downgrades)
+    mock_patch.return_value = deployment("tesk-api", [])
+    executor = DeferredExecutor()
+    monkeypatch.setattr(controllers, "_executor", executor)
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.3.0"])}
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, "1.3.2")[1] == 202
+        # A container that has the waiting tag already doesn't doom it
+        deployments["tesk-api"] = deployment(
+            "tesk-api", [f"{REPOSITORY}:1.3.0", f"{REPOSITORY}:1.3.2"]
+        )
+        with pytest.raises(PatchReleaseRequired):
+            notify_one(app, "1.3.1")
+        deployments["tesk-api"] = deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])
+        assert notify_one(app, "1.2.1")[1] == 202
+        executor.run()
+    applied = [
+        operation["value"]
+        for operation in mock_patch.call_args.kwargs["body"]
+        if operation["op"] == "replace"
+    ]
+    assert applied == [f"{REPOSITORY}:1.2.1"]
+    mock_patch.assert_called_once()
 
 
 @patch(PATCH)

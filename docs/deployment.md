@@ -416,14 +416,14 @@ notification they refuse changes nothing and gets a 409:
   simple, without nested repetitions such as `([0-9]+)+`, which can take very
   long on some tags.
 
-Turn on both (or `patchReleasesOnly`): `refuseDowngrades` alone accepts any tag that reads as a
-higher version with as many segments, e.g., an old image tagged `2023.01.0`
-after `2.5.0`, or a commit hash that reads as a version (`1234567`, or
-`12345a6`, a pre-release of 12345, after another one), so name the tags of
-your releases in `allowedTags`. Together,
-they don't stop a holder of a token from rolling out a higher release that
-is in the registry; they keep old, still published images, and tags that
-move (such as `latest`), out of the deployments.
+Turn on both (or `patchReleasesOnly`): `refuseDowngrades` alone accepts any tag
+that reads as a higher version with as many segments, e.g., an old image tagged
+`2023.01.0` after `2.5.0`, or a commit hash that reads as a version (`1234567`,
+or `12345a6`, a pre-release of 12345, after another one), so name the tags of
+your releases in `allowedTags`. Together, they don't stop a holder of a token
+from rolling out a higher release that is in the registry; they keep old, still
+published images, and tags that move (such as `latest`), out of the
+deployments.
 
 ## Following the running minor version
 
@@ -441,10 +441,10 @@ and the sidecar logs a warning with the tag and the running image.
 - **Tags:** only stable releases `X.Y.Z` (or `vX.Y.Z`) count, on both sides,
   and the minor version counts for `0.Y.Z`, too. Everything else is refused:
   pre-releases and post-releases (`1.2.1rc1`, `1.2.1-rc.1`, `1.2.1.post1`),
-  tags with a suffix (`1.2.1-alpine`, `1.2.1-1`), tags that aren't versions
-  (`latest`) or have another number of segments (`1.2`). If a container runs
-  such a tag, no notification changes it: deploy a stable release with Helm
-  first.
+  tags with a suffix (`1.2.1-alpine`, `1.2.1-1`), other spellings (`1.2.01`),
+  tags that aren't versions (`latest`) or have another number of segments
+  (`1.2`). If a container runs such a tag, no notification changes it: deploy
+  a stable release with Helm first.
 - **Several containers or deployments:** every container that would change
   must pass; one that doesn't refuses the whole notification, as with
   `refuseDowngrades`.
@@ -455,7 +455,7 @@ and the sidecar logs a warning with the tag and the running image.
   the new version, too. Several notifications can't add up to another minor
   version. `refuseDowngrades` is included: lower versions are refused, and so
   are notifications that would [undercut a waiting
-  delivery](#refusing-downgrades).
+  delivery](#refusing-downgrades), as long as that delivery can still roll out.
 - **Values:** as for `REFUSE_DOWNGRADES`, but any value that is neither on nor
   off refuses every notification (with a 500), and the sidecar logs an error.
 
@@ -465,21 +465,21 @@ rollback with Helm to an older minor version, only patch releases of that one
 do. The sidecar doesn't catch up on notifications that it refused before. Two
 things to watch:
 
-- After a rollback within a minor version, e.g., from 1.2.3 to 1.2.2 because
+- After a rollback within a minor version, for example from 1.2.3 to 1.2.2 because
   1.2.3 is broken, 1.2.3 is a patch release again, and another notification of
-  it rolls it out. To keep it out, exclude it in `allowedTags` until its
-  successor is released, e.g., `(?!1\.2\.3$).*`.
+  it rolls it out. To keep it out, exclude it in `allowedTags` until a later
+  release is running, for example with `(?!1\.2\.3$).*`.
 - A `helm upgrade` that applies an older image (see [Rollouts and
   Helm](#rollouts-and-helm)) also takes the limit back to that image's minor
   version.
 
 **When to use which:** use `patchReleasesOnly` for services whose releases are
 tagged `X.Y.Z` and that you upgrade to new minor versions yourself. Use
-`allowedTags`, with `refuseDowngrades`, for other tags (e.g., with a suffix,
-or pre-releases), to let minor versions roll out too, or to exclude releases.
+`allowedTags`, with `refuseDowngrades`, for other tags (for example with a
+suffix, or pre-releases), to let minor versions roll out too, or to exclude releases.
 If both are set, a tag must pass both.
 
-**Moving from `allowedTags`**, e.g., from `0\.12\.[0-9]+`, which you had to
+**Moving from `allowedTags`**, for example from `0\.12\.[0-9]+`, which you had to
 change after every upgrade to a new minor version:
 
 1. Check that the containers run stable releases `X.Y.Z`.
@@ -495,7 +495,7 @@ change after every upgrade to a new minor version:
 
 3. Remove `allowedTags` (or widen it, if it also excludes releases): a pattern
    with a fixed minor version would go on refusing the releases of the next
-   one. `refuseDowngrades` can stay or go; it changes nothing.
+   one. `refuseDowngrades` can stay or go; `patchReleasesOnly` is stricter.
 
 To move back, set `allowedTags` and `refuseDowngrades` in the same `helm
 upgrade` that turns `patchReleasesOnly` off.
@@ -578,6 +578,15 @@ set. Since the first release, 0.2.0, `latest` is the image of the highest
 stable release. If you pulled `latest` (or deployed the chart with its
 default tag) to follow development, switch to `sha-<commit>` (or `dev`), or
 pin a release.
+
+## Upgrading to version 4.2.0 of the API
+
+Version 4.2.0 of the API adds the chart value `patchReleasesOnly` (environment
+variable `PATCH_RELEASES_ONLY`, see [Following the running minor
+version](#following-the-running-minor-version)), under which `PUT` calls answer
+409 for tags that aren't patch releases of the running version. It is off by
+default, so nothing changes until you set it. Sidecar images up to 0.3.1 ignore
+it.
 
 ## Upgrading to version 4.1.0 of the API
 
