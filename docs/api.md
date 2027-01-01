@@ -107,12 +107,12 @@ Status  Meaning
         repository
 405     Method not allowed
 409     No container of the deployment uses the image repository, or the
-        sidecar's settings refuse the tag (`allowedTags`, `refuseDowngrades`);
-        nothing changed
+        sidecar's settings refuse the tag (`allowedTags`, `refuseDowngrades`,
+        `patchReleasesOnly`); nothing changed
 413     Request body larger than 64 KiB
 415     Media type not supported
 500     The Kubernetes API failed; try again. Or `allowedTags` isn't a
-        regular expression
+        regular expression, or `PATCH_RELEASES_ONLY` has an unknown value
 ```
 
 With the chart values `refuseDowngrades` and `allowedTags` (since version
@@ -127,6 +127,14 @@ changed."`). A notification refused this way doesn't end a delivery that
 still waits for its image. If a deployment gets a higher version while a
 delivery waits, the delivery fails instead of patching it back, and the status
 report's `detail` is the same text.
+
+With `patchReleasesOnly` (in releases after 0.3.1, see [Following the running
+minor version](deployment.md#following-the-running-minor-version)), both calls
+also answer 409 for a tag that isn't a patch release of the version of each
+container it would change (`"detail": "The tag isn't a patch release of the
+running version; nothing changed."`), and a delivery fails with the same
+`detail` if that is so when its image is there. A delivery that still waits is
+protected as with `refuseDowngrades`, with the same answer.
 
 Since version 3.0.0 of the API, errors are
 [problem details](https://www.rfc-editor.org/rfc/rfc9457)
