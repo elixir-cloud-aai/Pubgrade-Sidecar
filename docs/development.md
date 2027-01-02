@@ -30,7 +30,8 @@ ACCESS_TOKEN=local KUBECONFIG=/dev/null uv run python -m pubgrade_sidecar.app
 ```
 
 Without `KUBECONFIG`, it refuses to start; to work against a test cluster, set
-`KUBECONFIG` to its kubeconfig (see
+`KUBECONFIG` to its kubeconfig and `NAMESPACE` to the namespace of the
+Deployments, which isn't taken from the kubeconfig's context (see
 [Running outside a cluster](deployment.md#running-outside-a-cluster)).
 
 The unit tests need neither a cluster nor a Kubernetes configuration (they set

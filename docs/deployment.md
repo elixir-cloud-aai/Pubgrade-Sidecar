@@ -97,6 +97,13 @@ exports it (e.g., for kubectl or a tool that switches clusters): then the
 sidecar uses that kubeconfig and its active context. Set `KUBECONFIG` on the
 sidecar's own command line, to a kubeconfig made for it.
 
+Set the namespace of the target Deployments in the environment variable
+`NAMESPACE` (the chart does that in a cluster). The sidecar doesn't read it from
+the context of the kubeconfig, and its default, `pubgrade_sidecar`, is no valid
+namespace: without `NAMESPACE`, it starts without a warning but finds no
+Deployment. Name the Deployments in `TARGET_DEPLOYMENTS`, as it otherwise needs
+the right to list all of them.
+
 For the image, mount the kubeconfig and name it, e.g., as below. The image runs
 as user 1000, which must be able to read the file (e.g., add
 `--user "$(id -u)"` for a file only you can read):
@@ -104,6 +111,7 @@ as user 1000, which must be able to read the file (e.g., add
 ```bash
 docker run --publish 8080:8080 --env ACCESS_TOKEN="$(openssl rand -hex 32)" \
   --volume "$PWD/sidecar-kubeconfig:/kubeconfig:ro" --env KUBECONFIG=/kubeconfig \
+  --env NAMESPACE=<namespace> --env TARGET_DEPLOYMENTS=<deployment>[,<deployment>...] \
   elixircloud/pubgrade-sidecar:<version>
 ```
 
@@ -433,7 +441,11 @@ releases of the version that is running: a notification's tag must have the
 same major and minor version as the current tag of every container it would
 change, and a higher patch version. So 0.12.0 gets 0.12.1 or 0.12.5, but
 neither 0.13.0 nor 1.0.0. Other notifications change nothing and get a 409,
-and the sidecar logs a warning with the tag and the running image.
+and the sidecar logs a warning with the tag and the running image, followed by
+the error with its traceback. Such refusals are expected after each new minor or
+major release. Pubgrade then shows the notification as `failed` and the
+subscription as `Inactive`; this is harmless, as it still notifies the sidecar of
+later releases.
 
 - **Running version:** the tag in the Deployment's template
   (`spec.template.spec.containers[*].image`), also while its rollout is under
@@ -471,7 +483,8 @@ things to watch:
 - After a rollback within a minor version, for example from 1.2.3 to 1.2.2 because
   1.2.3 is broken, 1.2.3 is a patch release again, and another notification of
   it rolls it out. To keep it out, exclude it in `allowedTags` until a later
-  release is running, for example with `(?!1\.2\.3$).*`.
+  release is running, for example with `(?!v?1\.2\.3$).*`: `v1.2.3` counts as the
+  same version, so exclude both spellings.
 - A `helm upgrade` that applies an older image (see [Rollouts and
   Helm](#rollouts-and-helm)) also takes the limit back to that image's minor
   version.
@@ -496,6 +509,13 @@ change after every upgrade to a new minor version:
    kubectl -n production get deployment pubgrade-sidecar -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
    ```
 
+   Charts before 0.4.0 ignore it, too, so check that the setting arrived (expect
+   `true`):
+
+   ```bash
+   kubectl -n production get deployment pubgrade-sidecar -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="PATCH_RELEASES_ONLY")].value}{"\n"}'
+   ```
+
    The setting applies once the sidecar's old pod is gone: during the rollout,
    the old and the new pod run side by side for a moment, and the old one still
    accepts and rolls out what its own settings allow. `allowedTags` covers that
@@ -508,10 +528,15 @@ change after every upgrade to a new minor version:
 
 3. Remove `allowedTags` (or widen it, if it also excludes releases): a pattern
    with a fixed minor version would go on refusing the releases of the next
-   one. `refuseDowngrades` can stay or go; `patchReleasesOnly` is stricter.
+   one. Keep `refuseDowngrades: true`: `patchReleasesOnly` is stricter, but if a
+   sidecar or chart that doesn't know it gets installed by mistake, old releases
+   stay refused.
 
 To move back, set `allowedTags` and `refuseDowngrades` in the same `helm
-upgrade` that turns `patchReleasesOnly` off.
+upgrade` that turns `patchReleasesOnly` off. Do the same before you go back to a
+chart or an image before 0.4.0, which would otherwise roll out any tag, or any
+higher one with `refuseDowngrades`. A `helm rollback` to a release that had
+`allowedTags` restores it.
 
 ## Resources
 
@@ -542,21 +567,27 @@ Values you set are merged with the defaults; set a key to `null` to remove it.
 ## Upgrading to chart version 0.4.0
 
 If you installed the sidecar with chart 0.3.1, pass your values again (`-f`);
-no value has to change. From chart 0.3.0 or earlier, read [Upgrading to chart
-version 0.3.1](#upgrading-to-chart-version-031) too. If you set `image.tag`
-yourself, change it to `0.4.0`, or remove it.
+no value has to change, unless the chart doesn't know it (see below). From
+chart 0.3.0 or earlier, read [Upgrading to chart version
+0.3.1](#upgrading-to-chart-version-031) too. If you set `image.tag` yourself,
+change it to `0.4.0`, or remove it.
 
 - **New setting:** the chart value `patchReleasesOnly` limits rollouts to patch
   releases of the running version. It is off by default. To use it instead of an
   `allowedTags` pattern with a fixed minor version, follow "Moving from
   `allowedTags`" in [Following the running minor
   version](#following-the-running-minor-version), which takes two upgrades.
+- **Unknown values:** the chart refuses values that it doesn't know, which
+  earlier charts dropped silently, for example a misspelled `refuseDowngrade`. If
+  `helm upgrade` fails with "additional properties ... not allowed", correct or
+  remove the value it names; it had no effect before.
 - **Outside a cluster:** the sidecar no longer uses the default kubeconfig
   (`~/.kube/config`) there (see [Running outside a
   cluster](#running-outside-a-cluster)). Deployments with the chart, or any other
   in-cluster deployment, need no action. If you run the sidecar or its image
   outside a cluster, set `KUBECONFIG` to the kubeconfig it should use (or to
-  `/dev/null` to run without a cluster); otherwise it refuses to start.
+  `/dev/null` to run without a cluster); otherwise it refuses to start. Set
+  `NAMESPACE` too: the namespace isn't taken from the kubeconfig.
 - **Base image:** the image is built on FOCA 0.25 (image
   `elixircloud/foca:0.25.0-py3.13`) instead of FOCA 0.23, whose base image has
   fixable high vulnerabilities of glibc (CVE-2026-136270), OpenSSL
