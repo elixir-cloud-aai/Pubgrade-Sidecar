@@ -486,7 +486,7 @@ If both are set, a tag must pass both.
 change after every upgrade to a new minor version:
 
 1. Check that the containers run stable releases `X.Y.Z`.
-2. Upgrade the sidecar to a release after 0.3.1 and set
+2. Upgrade the sidecar to 0.4.0 or later and set
    `patchReleasesOnly: true`, and keep `allowedTags`. Older sidecar images
    ignore the new setting without an error, so check the image if you set
    `image.tag` yourself:
@@ -539,23 +539,32 @@ resources:
 
 Values you set are merged with the defaults; set a key to `null` to remove it.
 
-## Running outside a cluster after 0.3.1
+## Upgrading to chart version 0.4.0
 
-Releases after 0.3.1 no longer use the default kubeconfig (`~/.kube/config`)
-outside a cluster (see [Running outside a cluster](#running-outside-a-cluster)).
-Deployments with the chart, or any other in-cluster deployment, need no
-action. If you run the sidecar or its image outside a cluster, set
-`KUBECONFIG` to the kubeconfig it should use (or to `/dev/null` to run without
-a cluster); otherwise it refuses to start.
+If you installed the sidecar with chart 0.3.1, pass your values again (`-f`);
+no value has to change. From chart 0.3.0 or earlier, read [Upgrading to chart
+version 0.3.1](#upgrading-to-chart-version-031) too. If you set `image.tag`
+yourself, change it to `0.4.0`, or remove it.
 
-## Base image after 0.3.1
+- **New setting:** the chart value `patchReleasesOnly` limits rollouts to patch
+  releases of the running version. It is off by default. To use it instead of an
+  `allowedTags` pattern with a fixed minor version, follow "Moving from
+  `allowedTags`" in [Following the running minor
+  version](#following-the-running-minor-version), which takes two upgrades.
+- **Outside a cluster:** the sidecar no longer uses the default kubeconfig
+  (`~/.kube/config`) there (see [Running outside a
+  cluster](#running-outside-a-cluster)). Deployments with the chart, or any other
+  in-cluster deployment, need no action. If you run the sidecar or its image
+  outside a cluster, set `KUBECONFIG` to the kubeconfig it should use (or to
+  `/dev/null` to run without a cluster); otherwise it refuses to start.
+- **Base image:** the image is built on FOCA 0.25 (image
+  `elixircloud/foca:0.25.0-py3.13`) instead of FOCA 0.23, whose base image has
+  fixable high vulnerabilities of glibc (CVE-2026-136270), OpenSSL
+  (CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). This
+  needs no action: the breaking change of FOCA 0.24 concerns access control,
+  which the sidecar doesn't use.
 
-Releases after 0.3.1 are built on FOCA 0.25 (image
-`elixircloud/foca:0.25.0-py3.13`) instead of FOCA 0.23, whose base image has
-fixable high vulnerabilities of glibc (CVE-2026-136270), OpenSSL
-(CVE-2026-107494, CVE-2026-124709) and shadow-utils (CVE-2026-150246). This
-needs no action: the breaking change of FOCA 0.24 concerns access control,
-which the sidecar doesn't use.
+The API is at version 4.2.0 (see [below](#upgrading-to-version-420-of-the-api)).
 
 ## Upgrading to chart version 0.3.1
 
@@ -598,7 +607,7 @@ Version 4.2.0 of the API adds the chart value `patchReleasesOnly` (environment
 variable `PATCH_RELEASES_ONLY`, see [Following the running minor
 version](#following-the-running-minor-version)), under which `PUT` calls answer
 409 for tags that aren't patch releases of the running version. It is off by
-default, so nothing changes until you set it. Sidecar images up to 0.3.1 ignore
+default, so nothing changes until you set it. Sidecar images before 0.4.0 ignore
 it.
 
 ## Upgrading to version 4.1.0 of the API
