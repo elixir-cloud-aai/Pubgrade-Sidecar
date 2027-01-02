@@ -1,4 +1,4 @@
-"""Tests for the rollout policy: refused downgrades and allowed tags."""
+"""Tests for the rollout policy: downgrades, patch releases and allowed tags."""
 
 from collections.abc import Iterator
 import logging
@@ -13,7 +13,9 @@ import pytest
 from pubgrade_sidecar import controllers
 from pubgrade_sidecar.errors.exceptions import (
     DOWNGRADE_DETAIL,
+    PATCH_RELEASE_DETAIL,
     DowngradeRefused,
+    PatchReleaseRequired,
     TagNotAllowed,
 )
 
@@ -104,7 +106,12 @@ def clean_deliveries(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """
     monkeypatch.setattr(controllers, "_executor", ImmediateExecutor())
     monkeypatch.setenv("TARGET_DEPLOYMENTS", "tesk-api,tesk-worker")
-    for name in ("DEPLOYMENT_LABEL", "REFUSE_DOWNGRADES", "ALLOWED_TAGS"):
+    for name in (
+        "DEPLOYMENT_LABEL",
+        "REFUSE_DOWNGRADES",
+        "PATCH_RELEASES_ONLY",
+        "ALLOWED_TAGS",
+    ):
         monkeypatch.delenv(name, raising=False)
     controllers._deliveries.clear()
     yield
@@ -129,6 +136,16 @@ def refuse(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch: Fixture for changing the environment.
     """
     monkeypatch.setenv("REFUSE_DOWNGRADES", "true")
+
+
+@pytest.fixture
+def patch_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Accept only patch releases of the running version.
+
+    Args:
+        monkeypatch: Fixture for changing the environment.
+    """
+    monkeypatch.setenv("PATCH_RELEASES_ONLY", "true")
 
 
 def notify_one(app: Flask, tag: str, name: str = "tesk-api") -> Any:
@@ -666,3 +683,368 @@ def test_empty_pattern_allows_all(
     deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.1.0"])}
     with patch(READ, new=reader(deployments)):
         assert notify_one(app, "anything")[1] == 202
+
+
+@pytest.mark.parametrize(
+    "current,tag",
+    [
+        ("1.2.0", "1.2.1"),
+        ("1.2.9", "1.2.10"),
+        # Patch releases may be skipped
+        ("1.2.1", "1.2.5"),
+        # The minor counts for 0.x, too
+        ("0.12.0", "0.12.1"),
+        ("v1.2.0", "v1.2.1"),
+        ("v1.2.0", "1.2.1"),
+        # A digest next to the tag doesn't count
+        (f"1.2.0@{DIGEST}", "1.2.1"),
+    ],
+)
+@patch(PATCH, return_value=deployment("tesk-api", []))
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_release_rolls_out(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    current: str,
+    tag: str,
+) -> None:
+    """Test that a patch release of the running version rolls out."""
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:{current}"])}
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, tag)[1] == 202
+    mock_patch.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "current,tag",
+    [
+        # Another minor or major, also for 0.x
+        ("1.2.0", "1.3.0"),
+        ("1.2.0", "1.3.1"),
+        ("1.2.0", "2.2.1"),
+        ("0.12.0", "0.13.0"),
+        ("0.12.0", "1.12.1"),
+        # Lower, or the same version spelled otherwise
+        ("1.2.3", "1.2.2"),
+        ("1.2.3", "1.1.4"),
+        ("1.2.3", "v1.2.3"),
+        # Pre-, post- and development releases, notified or running
+        ("1.2.0", "1.2.1rc1"),
+        ("1.2.0", "1.2.1-rc.1"),
+        ("1.2.0", "1.2.1.dev1"),
+        ("1.2.0", "1.2.1.post1"),
+        ("1.2.0", "1.2.0.post1"),
+        ("1.2.0rc1", "1.2.0"),
+        ("1.2.0rc1", "1.2.1"),
+        ("1.2.0.post1", "1.2.1"),
+        # Suffixes, and tags that aren't versions
+        ("1.2.0", "1.2.1-1"),
+        ("1.2.0", "1.2.1-alpine"),
+        ("1.2.0-alpine", "1.2.1-alpine"),
+        ("1.2.0", "latest"),
+        ("latest", "1.2.1"),
+        (None, "1.2.1"),
+        (f"@{DIGEST}", "1.2.1"),
+        # Spelled otherwise than `X.Y.Z` or `vX.Y.Z`
+        ("0.12.0", "0.12.01"),
+        ("0.12.0", "0.012.1"),
+        ("1.2.0", "V1.2.1"),
+        ("1.02.0", "1.2.1"),
+        # Not three segments
+        ("1.2", "1.3"),
+        ("1", "2"),
+        ("1.2", "1.2.1"),
+        ("1.2.0", "1.2"),
+        ("1.2.0.1", "1.2.0.2"),
+    ],
+)
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_other_than_patch_release_refused(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    caplog: pytest.LogCaptureFixture,
+    current: str | None,
+    tag: str,
+) -> None:
+    """Test that anything but a patch release changes nothing, and is logged."""
+    if current is None:
+        image = REPOSITORY
+    elif current.startswith("@"):
+        image = f"{REPOSITORY}{current}"
+    else:
+        image = f"{REPOSITORY}:{current}"
+    deployments = {"tesk-api": deployment("tesk-api", [image])}
+    with (
+        caplog.at_level(logging.WARNING),
+        patch(READ, new=reader(deployments)),
+        pytest.raises(PatchReleaseRequired),
+    ):
+        notify_one(app, tag)
+    mock_patch.assert_not_called()
+    mock_check.assert_not_called()
+    assert not controllers._deliveries
+    assert f"Tag {tag} refused" in caplog.text
+    assert image in caplog.text
+
+
+@patch(PATCH)
+def test_patch_only_same_tag_is_current(
+    mock_patch: MagicMock, app: Flask, patch_only: None
+) -> None:
+    """Test that the tag in use, whatever it is, is no rollout and no refusal."""
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:latest"])}
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, "latest")[1] == 200
+    mock_patch.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "images",
+    [
+        # One deployment with two containers, or two deployments
+        {"tesk-api": ["1.2.0", "1.1.9"], "tesk-worker": []},
+        {"tesk-api": ["1.2.0"], "tesk-worker": ["1.1.9"]},
+        {"tesk-api": ["1.2.0"], "tesk-worker": ["latest"]},
+        # One that has the tag already doesn't count for the others
+        {"tesk-api": ["1.2.1", "1.1.9"], "tesk-worker": []},
+    ],
+)
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_each_container_needs_a_patch_release(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    images: dict[str, list[str]],
+) -> None:
+    """Test that one container of another minor refuses the notification."""
+    deployments = {
+        name: deployment(name, [f"{REPOSITORY}:{tag}" for tag in tags])
+        for name, tags in images.items()
+    }
+    with patch(READ, new=reader(deployments)), pytest.raises(PatchReleaseRequired):
+        notify_all(app, "1.2.1")
+    mock_patch.assert_not_called()
+    assert not controllers._deliveries
+
+
+@patch(PATCH, return_value=deployment("tesk-api", []))
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_follows_the_running_minor(
+    mock_check: MagicMock, mock_patch: MagicMock, app: Flask, patch_only: None
+) -> None:
+    """Test that after an upgrade or rollback with Helm, its minor counts."""
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])}
+    with patch(READ, new=reader(deployments)):
+        with pytest.raises(PatchReleaseRequired):
+            notify_one(app, "1.3.1")
+        deployments["tesk-api"] = deployment("tesk-api", [f"{REPOSITORY}:1.3.0"])
+        assert notify_one(app, "1.3.1")[1] == 202
+        deployments["tesk-api"] = deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])
+        with pytest.raises(PatchReleaseRequired):
+            notify_one(app, "1.3.1")
+        assert notify_one(app, "1.2.1")[1] == 202
+
+
+@pytest.mark.parametrize("meanwhile", ["1.3.0", "1.1.0", "1.2.2", "latest"])
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_checked_again_before_the_patch(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    monkeypatch: pytest.MonkeyPatch,
+    meanwhile: str,
+) -> None:
+    """Test that a deployment changed with Helm during the wait isn't patched."""
+    executor = DeferredExecutor()
+    monkeypatch.setattr(controllers, "_executor", executor)
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])}
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, "1.2.1")[1] == 202
+        deployments["tesk-api"] = deployment("tesk-api", [f"{REPOSITORY}:{meanwhile}"])
+        executor.run()
+        with app.test_request_context("url", headers={"X-Access-Token": TOKEN}):
+            report = cast(dict[str, Any], controllers.getImage("tesk-api").json)
+    mock_patch.assert_not_called()
+    assert report["status"] == "failed"
+    assert report["detail"] == PATCH_RELEASE_DETAIL
+
+
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_tests_the_checked_image(
+    mock_check: MagicMock, mock_patch: MagicMock, app: Flask, patch_only: None
+) -> None:
+    """Test that the patch applies only to the image that was checked.
+
+    So a change between the last check and the patch fails the patch.
+    """
+    mock_patch.return_value = deployment("tesk-api", [])
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])}
+    with patch(READ, new=reader(deployments)):
+        notify_one(app, "1.2.1")
+    path = "/spec/template/spec/containers/0/image"
+    assert mock_patch.call_args.kwargs["body"] == [
+        {"op": "test", "value": f"{REPOSITORY}:1.2.0", "path": path},
+        {"op": "replace", "value": f"{REPOSITORY}:1.2.1", "path": path},
+    ]
+
+
+@pytest.mark.parametrize("notify", [notify_one, notify_all])
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_notifications_do_not_add_up(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    notify: Any,
+) -> None:
+    """Test that a waiting patch release opens no way to another minor.
+
+    Nor can a lower notification, or one of the current tag, cancel it.
+    """
+    monkeypatch.setenv("TARGET_DEPLOYMENTS", "tesk-api")
+    monkeypatch.setattr(controllers, "_executor", DeferredExecutor())
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])}
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, "1.2.9")[1] == 202
+        waiting = controllers._deliveries[("tesk-api", REPOSITORY)]
+        with pytest.raises(PatchReleaseRequired):
+            notify(app, "1.3.0")
+        for tag in ("1.2.0", "1.2.1"):
+            with pytest.raises(DowngradeRefused):
+                notify(app, tag)
+            assert f"Tag {tag} refused" in caplog.text
+        assert controllers._deliveries[("tesk-api", REPOSITORY)] is waiting
+        assert notify(app, "1.2.10")[1] == 202
+
+
+@pytest.mark.parametrize("refuse_downgrades", ["true", "false"])
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_ignores_a_doomed_waiting_delivery(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    monkeypatch: pytest.MonkeyPatch,
+    refuse_downgrades: str,
+) -> None:
+    """Test that after a rollback, a delivery of the newer minor blocks nothing.
+
+    It can't roll out any more; while it still could, it stays protected.
+    """
+    monkeypatch.setenv("REFUSE_DOWNGRADES", refuse_downgrades)
+    mock_patch.return_value = deployment("tesk-api", [])
+    executor = DeferredExecutor()
+    monkeypatch.setattr(controllers, "_executor", executor)
+    deployments = {"tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.3.0"])}
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, "1.3.2")[1] == 202
+        # A container that has the waiting tag already doesn't doom it
+        deployments["tesk-api"] = deployment(
+            "tesk-api", [f"{REPOSITORY}:1.3.0", f"{REPOSITORY}:1.3.2"]
+        )
+        with pytest.raises(PatchReleaseRequired):
+            notify_one(app, "1.3.1")
+        deployments["tesk-api"] = deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])
+        assert notify_one(app, "1.2.1")[1] == 202
+        executor.run()
+    applied = [
+        operation["value"]
+        for operation in mock_patch.call_args.kwargs["body"]
+        if operation["op"] == "replace"
+    ]
+    assert applied == [f"{REPOSITORY}:1.2.1"]
+    mock_patch.assert_called_once()
+
+
+@patch(PATCH)
+@patch(CHECK, return_value=AVAILABLE)
+def test_patch_only_doomed_delivery_of_a_current_deployment(
+    mock_check: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that it doesn't block others if its deployment has the tag already."""
+    monkeypatch.setattr(controllers, "_executor", DeferredExecutor())
+    deployments = {
+        "tesk-api": deployment("tesk-api", [f"{REPOSITORY}:1.3.0"]),
+        "tesk-worker": deployment("tesk-worker", [f"{REPOSITORY}:1.2.4"]),
+    }
+    with patch(READ, new=reader(deployments)):
+        assert notify_one(app, "1.3.1")[1] == 202
+        deployments["tesk-api"] = deployment("tesk-api", [f"{REPOSITORY}:1.2.5"])
+        response, code = notify_all(app, "1.2.5")
+    assert code == 202
+    assert [item["name"] for item in response.json["deployments"]] == ["tesk-worker"]
+
+
+@patch(PATCH)
+@patch(READ)
+def test_allowed_tags_and_patch_only_both_apply(
+    mock_read: MagicMock,
+    mock_patch: MagicMock,
+    app: Flask,
+    patch_only: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that a tag must pass the pattern and be a patch release."""
+    monkeypatch.setattr(controllers, "_executor", DeferredExecutor())
+    monkeypatch.setenv("ALLOWED_TAGS", r"1\.[23]\.[0-9]")
+    mock_read.return_value = deployment("tesk-api", [f"{REPOSITORY}:1.2.0"])
+    with pytest.raises(TagNotAllowed):
+        notify_one(app, "1.2.10")
+    with pytest.raises(PatchReleaseRequired):
+        notify_one(app, "1.3.1")
+    assert notify_one(app, "1.2.1")[1] == 202
+
+
+@pytest.mark.parametrize("value", ["true", "TRUE", " True ", "1", "yes", "on"])
+def test_patch_only_on(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """Test the spellings that turn the setting on."""
+    monkeypatch.setenv("PATCH_RELEASES_ONLY", value)
+    assert controllers._patch_releases_only()
+
+
+@pytest.mark.parametrize("value", ["", " ", "false", "FALSE", "0", "no", "off"])
+def test_patch_only_off(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """Test the spellings that leave the setting off."""
+    monkeypatch.setenv("PATCH_RELEASES_ONLY", value)
+    assert not controllers._patch_releases_only()
+
+
+@pytest.mark.parametrize("pattern", ["", r"2\..*"])
+@pytest.mark.parametrize("notify", [notify_one, notify_all])
+@patch(READ)
+def test_patch_only_unknown_value_refuses_all(
+    mock_read: MagicMock,
+    app: Flask,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    notify: Any,
+    pattern: str,
+) -> None:
+    """Test that a misspelt value refuses every notification, and is logged.
+
+    Also for a tag that `ALLOWED_TAGS` refuses.
+    """
+    monkeypatch.setenv("ALLOWED_TAGS", pattern)
+    monkeypatch.setenv("PATCH_RELEASES_ONLY", "ture")
+    with caplog.at_level(logging.ERROR), pytest.raises(InternalServerError):
+        notify(app, "1.2.1")
+    assert "PATCH_RELEASES_ONLY" in caplog.text
+    mock_read.assert_not_called()

@@ -90,6 +90,7 @@ def render(*settings: str) -> dict[str, dict[str, Any]]:
         ([*REQUIRED, "podSecurityContext.seccompProfile=false"], "seccompProfile"),
         ([*REQUIRED, "securityContext.seccompProfile=false"], "seccompProfile"),
         ([*REQUIRED, "refuseDowngrades=yes"], "refuseDowngrades"),
+        ([*REQUIRED, "patchReleasesOnly=yes"], "patchReleasesOnly"),
         ([*REQUIRED, "allowedTags=1"], "allowedTags"),
         ([*REQUIRED, "imageWait.retries=-1"], "imageWait"),
         ([*REQUIRED, "imageWait.retries=1.5"], "imageWait"),
@@ -280,13 +281,16 @@ def test_no_label_by_default() -> None:
 
 
 def test_rollout_policy_reaches_sidecar() -> None:
-    """Test that the sidecar gets the refusal of downgrades and the tag pattern."""
+    """Test that the sidecar gets all settings that limit its rollouts."""
     # `--set` drops backslashes, so the pattern has none
     container = render(
-        "refuseDowngrades=true", "allowedTags=^[0-9]+[.][0-9]+[.][0-9]+$"
+        "refuseDowngrades=true",
+        "patchReleasesOnly=true",
+        "allowedTags=^[0-9]+[.][0-9]+[.][0-9]+$",
     )["Deployment"]["spec"]["template"]["spec"]["containers"][0]
     variables = {variable["name"]: variable for variable in container["env"]}
     assert variables["REFUSE_DOWNGRADES"]["value"] == "true"
+    assert variables["PATCH_RELEASES_ONLY"]["value"] == "true"
     assert variables["ALLOWED_TAGS"]["value"] == "^[0-9]+[.][0-9]+[.][0-9]+$"
 
 
@@ -294,7 +298,7 @@ def test_no_rollout_policy_by_default() -> None:
     """Test that by default, any tag rolls out, as before."""
     container = render()["Deployment"]["spec"]["template"]["spec"]["containers"][0]
     names = {variable["name"] for variable in container["env"]}
-    assert not names & {"REFUSE_DOWNGRADES", "ALLOWED_TAGS"}
+    assert not names & {"REFUSE_DOWNGRADES", "PATCH_RELEASES_ONLY", "ALLOWED_TAGS"}
 
 
 def test_image_wait_defaults() -> None:

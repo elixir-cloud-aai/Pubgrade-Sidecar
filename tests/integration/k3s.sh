@@ -9,7 +9,9 @@
 # tags unlike the new one. In the first one, a notification for all
 # Deployments of an image repository also updates a Deployment with several
 # containers, and the check of deployed instances (`tests/check_deployment.sh`)
-# runs against its sidecar.
+# runs against its sidecar; at the end, with `patchReleasesOnly`, it rolls out
+# only patch releases of the running version, also after an upgrade to a new
+# minor version.
 #
 # Needs bash 4.4 or newer, Docker (privileged containers), kubectl, Helm, curl
 # and jq, and Internet access: the cluster pulls the target images from Docker
@@ -41,6 +43,12 @@ NEW_TAG=1.28-alpine
 MISSING_TAG=no-such-tag-integration
 # Another image, which notifications for the target repository leave alone
 OTHER_IMAGE=busybox:1.37
+# Releases for `patchReleasesOnly`: a minor version, a patch release of it, the
+# next minor version and a patch release of that one
+MINOR=1.27.4
+MINOR_PATCH=1.27.5
+NEXT_MINOR=1.28.0
+NEXT_MINOR_PATCH=1.28.1
 # As OpenShift assigns them: a high user ID, and group 0
 ARBITRARY_UID=1000770000
 NAMESPACES=(site-a site-b)
@@ -446,6 +454,47 @@ expect "tesk-api keeps the image it has" "|${TARGET_REPO}:${NEW_TAG}|" \
   "|$(image_of site-a tesk-api)|"
 expect "bystander still unchanged" "|${TARGET_REPO}:${OLD_TAG}|" \
   "|$(image_of site-a bystander)|"
+
+echo "== patch releases only"
+# tesk-worker has no replicas, so its images aren't pulled. Its image is set as
+# an upgrade with Helm would
+set_worker() {
+  kubectl -n site-a set image deployment/tesk-worker \
+    "a=${TARGET_REPO}:$1" "b=docker.io/${TARGET_REPO}:$1" > /dev/null
+}
+# Notifies tesk-worker of a tag and checks that both its containers get it
+expect_patch_release() {
+  local tag="$1"
+  local want="${TARGET_REPO}:${tag} docker.io/${TARGET_REPO}:${tag} ${OTHER_IMAGE}"
+  expect "patch release ${tag} accepted" 202 \
+    "$(notify site-a tesk-worker "${TARGET_REPO}" "${tag}")"
+  retry 60 3 "the patch release ${tag}" has_images site-a tesk-worker "${want}" || true
+  expect "patch release ${tag} rolled out" "|${want}|" \
+    "|$(images_of site-a tesk-worker)|"
+}
+helm upgrade sidecar "${ROOT}/deployment" --namespace site-a --reuse-values \
+  --set patchReleasesOnly=true > /dev/null
+kubectl -n site-a rollout status deployment/pubgrade-sidecar --timeout=180s > /dev/null
+retry 60 2 "the old sidecar pod in site-a to end" one_sidecar_pod site-a
+# The port forward to the old pod is of no use any more
+kill "${FORWARDS[0]}" 2> /dev/null || true
+wait "${FORWARDS[0]}" 2> /dev/null || true
+kubectl -n site-a port-forward service/pubgrade-sidecar \
+  "${PORTS[site-a]}:8080" > /dev/null &
+FORWARDS[0]="$!"
+retry 30 1 "the port forward to site-a" \
+  curl --silent --fail --max-time 5 --output /dev/null \
+  "http://127.0.0.1:${PORTS[site-a]}/ui/"
+set_worker "${MINOR}"
+expect "next minor version refused" 409 \
+  "$(notify site-a tesk-worker "${TARGET_REPO}" "${NEXT_MINOR}")"
+expect "refusal says why" "isn't a patch release of the running version" \
+  "$(cat "${WORK}/body")"
+expect_patch_release "${MINOR_PATCH}"
+set_worker "${NEXT_MINOR}"
+expect "patch release of the previous minor version refused" 409 \
+  "$(notify site-a tesk-worker "${TARGET_REPO}" "${MINOR_PATCH}")"
+expect_patch_release "${NEXT_MINOR_PATCH}"
 
 if ((FAILED != 0)); then
   echo "Integration test failed"
