@@ -121,12 +121,15 @@ With the chart values `refuseDowngrades` and `allowedTags` (since version
 answer 409 for a tag that doesn't match `allowedTags` (`"detail": "The
 sidecar's settings don't allow this tag; nothing changed."`), and, with
 `refuseDowngrades`, for a tag that isn't a higher version than that of each
-container it would change, or neither the tag of a delivery that still waits
-for its image nor a higher version (`"detail": "The tag isn't an upgrade of the deployment's; nothing
-changed."`). A notification refused this way doesn't end a delivery that
-still waits for its image. If a deployment gets a higher version while a
-delivery waits, the delivery fails instead of patching it back, and the status
-report's `detail` is the same text.
+container it would change (`"detail": "The tag isn't an upgrade of the
+deployment's; nothing changed."`), and for one that is neither the tag of a
+delivery that still waits for its image nor a higher version (`"detail": "A
+delivery of another tag still waits for its image, and this tag isn't an
+upgrade of it; nothing changed."`). A notification refused this way doesn't end
+a delivery that still waits for its image. If a deployment gets a higher
+version while a delivery waits, the delivery fails instead of patching it back,
+and the status report's `detail` is "The tag isn't an upgrade of the
+deployment's; nothing changed."
 
 With `patchReleasesOnly` (since version 4.2.0 of the API, see [Following the
 running minor version](deployment.md#following-the-running-minor-version)), both

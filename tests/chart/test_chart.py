@@ -1,5 +1,6 @@
 """Tests for the Helm chart, on its rendered templates."""
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -109,6 +110,63 @@ def test_incomplete_values_fail(settings: list[str], message: str) -> None:
     result = run_helm(settings)
     assert result.returncode != 0
     assert message in result.stderr
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "patchReleaseOnly=true",
+        "refuseDowngrade=true",
+        "allowedTag=1",
+        "image.tagg=1.2.0",
+        "accessToken.secret=a",
+        "registryCredentials.secret=a",
+        "imageWait.retry=1",
+        "route.enable=true",
+        "ingress.tlsSecret=a",
+        "service.ports=80",
+    ],
+)
+def test_unknown_values_fail(setting: str) -> None:
+    """Test that a misspelled value fails by name, rather than being dropped."""
+    result = run_helm([*REQUIRED, setting])
+    assert result.returncode != 0
+    key = setting.partition("=")[0].rpartition(".")[2]
+    assert f"'{key}' not allowed" in result.stderr
+
+
+def test_free_values_are_accepted() -> None:
+    """Test that values the chart passes on, and `global`, can have any keys."""
+    render(
+        "global.team=a",
+        "podSecurityContext.fsGroup=1000",
+        "securityContext.readOnlyRootFilesystem=true",
+        "resources.limits.ephemeral-storage=1Gi",
+        "hostName=a.example.org",
+        "route.enabled=true",
+        "route.annotations.team=a",
+    )
+
+
+def test_schema_describes_all_values() -> None:
+    """Test that the schema knows the chart's values, and no others."""
+
+    def compare(schema: dict[str, Any], values: dict[str, Any]) -> None:
+        """Compare the keys of a mapping whose keys are fixed.
+
+        Args:
+            schema: Schema of the mapping.
+            values: The chart's defaults for it.
+        """
+        known = schema["properties"]
+        assert set(known) - {"global"} == set(values)
+        for key, value in values.items():
+            if known[key].get("additionalProperties") is False:
+                compare(known[key], value)
+
+    schema = json.loads((CHART / "values.schema.json").read_text(encoding="utf-8"))
+    assert schema["additionalProperties"] is False
+    compare(schema, yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8")))
 
 
 def test_image_tag_defaults_to_app_version() -> None:

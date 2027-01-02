@@ -68,7 +68,11 @@ Kubernetes can't limit `patch` to one field, so these rights cover the whole of
 each listed Deployment, although the sidecar's API only changes the image tag.
 List only what the sidecar has to update, and add an admission policy in your
 cluster if you need a stricter limit.
-All values are described in `deployment/values.yaml`.
+All values are described in `deployment/values.yaml`. The chart refuses values
+that it doesn't know, with an error that names them, so that a misspelled
+setting, e.g., `refuseDowngrade`, isn't dropped silently. Values under `global`
+are ignored, and the keys under `resources`, the annotations and the security
+contexts are passed on unchecked.
 
 To change the token, update the Secret and restart the sidecar, which reads the
 token at start:
@@ -356,7 +360,8 @@ its known vulnerabilities. Build types don't prevent it: the publisher chooses
 them. Two settings limit what a notification can roll out (a third one,
 `patchReleasesOnly`, limits it to [patch releases of the running
 version](#following-the-running-minor-version)); all are off by default, and a
-notification they refuse changes nothing and gets a 409:
+notification they refuse changes nothing and gets a 409, and the sidecar logs a
+warning with its tag:
 
 - `refuseDowngrades: true` (environment variable `REFUSE_DOWNGRADES=true`)
   rolls out only upgrades: a notification's tag must be a higher version than

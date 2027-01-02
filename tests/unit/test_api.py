@@ -416,3 +416,20 @@ def test_rollout_policy_refusals(
     assert response.mimetype == "application/problem+json"
     assert response.json["detail"] == detail
     cast(MagicMock, controllers._executor).submit.assert_not_called()
+
+
+@pytest.mark.parametrize("setting", ["REFUSE_DOWNGRADES", "PATCH_RELEASES_ONLY"])
+def test_waiting_delivery_refusal(
+    client: Any, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    """Test that a refusal because of a waiting delivery names that reason."""
+    monkeypatch.setenv(setting, "true")
+    with patch(READ, return_value=deployment("elixircloud/tesk-api:1.1.0")):
+        waiting = client.put(URL, headers=TOKEN, json={**BODY, "tag": "1.1.5"})
+        response = client.put(URL, headers=TOKEN, json={**BODY, "tag": "1.1.2"})
+    assert waiting.status_code == 202
+    assert response.status_code == 409
+    assert response.json["detail"] == (
+        "A delivery of another tag still waits for its image, and this tag isn't "
+        "an upgrade of it; nothing changed."
+    )

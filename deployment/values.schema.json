@@ -2,7 +2,9 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "required": ["imageWait"],
+  "additionalProperties": false,
   "properties": {
+    "global": {"type": "object"},
     "appName": {
       "type": "string",
       "maxLength": 63,
@@ -10,6 +12,7 @@
     },
     "image": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "repository": {"type": "string", "minLength": 1},
         "tag": {"type": "string"},
@@ -29,6 +32,7 @@
     "allowedTags": {"type": "string"},
     "accessToken": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "existingSecret": {"type": "string"},
         "key": {"type": "string", "minLength": 1}
@@ -36,6 +40,7 @@
     },
     "registryCredentials": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "existingSecret": {"type": "string"},
         "key": {"type": "string", "minLength": 1}
@@ -44,6 +49,7 @@
     "imageWait": {
       "type": "object",
       "required": ["retries", "interval"],
+      "additionalProperties": false,
       "properties": {
         "retries": {"type": "integer", "minimum": 0, "maximum": 100},
         "interval": {"type": "integer", "minimum": 1, "maximum": 3600}
@@ -54,6 +60,27 @@
       "items": {"type": "string", "pattern": "^[A-Za-z0-9.-]+(:[0-9]+)?$"}
     },
     "hostName": {"type": "string"},
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {}, "annotations": {}}
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {},
+        "className": {},
+        "annotations": {},
+        "tlsSecretName": {}
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"port": {}}
+    },
+    "resources": {"type": "object"},
     "podSecurityContext": {
       "type": "object",
       "properties": {"seccompProfile": {"type": "object"}}
