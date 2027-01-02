@@ -26,6 +26,7 @@ import requests
 
 from pubgrade_sidecar.errors.exceptions import (
     DOWNGRADE_DETAIL,
+    PATCH_RELEASE_DETAIL,
     BadRequest,
     DowngradeRefused,
     Forbidden,
@@ -33,6 +34,7 @@ from pubgrade_sidecar.errors.exceptions import (
     ImageUnavailable,
     InternalServerError,
     NotFound,
+    PatchReleaseRequired,
     TagNotAllowed,
     Unauthorized,
 )
@@ -162,7 +164,8 @@ STATUS_HINTS = {
     429: "rate limit reached",
     503: "service unavailable",
 }
-# Values of `REFUSE_DOWNGRADES`; any other value counts as on
+# Values of `REFUSE_DOWNGRADES` and `PATCH_RELEASES_ONLY`; any other value
+# counts as on for the first, and refuses every notification for the second
 SETTING_ON = frozenset({"1", "true", "yes", "on"})
 SETTING_OFF = frozenset({"", "0", "false", "no", "off"})
 
@@ -520,8 +523,13 @@ def updateDeployment(deployment_name: str) -> tuple[Response, int]:
         TagNotAllowed: If the tag doesn't match `ALLOWED_TAGS`.
         DowngradeRefused: With `REFUSE_DOWNGRADES`, if the tag isn't an
             upgrade of each container it would change (see `_check_upgrade`),
-            or would undercut a waiting delivery (see `_undercuts_waiting`).
-        InternalServerError: If `ALLOWED_TAGS` isn't a regular expression.
+            or would undercut a waiting delivery (see `_undercuts_waiting`);
+            the latter also with `PATCH_RELEASES_ONLY`.
+        PatchReleaseRequired: With `PATCH_RELEASES_ONLY`, if the tag isn't a
+            patch release of each container it would change (see
+            `_check_patch_release`).
+        InternalServerError: If `ALLOWED_TAGS` isn't a regular expression, or
+            `PATCH_RELEASES_ONLY` has an unknown value.
     """
     _check_token()
     _check_target(deployment_name)
@@ -567,9 +575,14 @@ def updateDeployments() -> tuple[Response, int]:
         TagNotAllowed: If the tag doesn't match `ALLOWED_TAGS`.
         DowngradeRefused: With `REFUSE_DOWNGRADES`, if the tag isn't an
             upgrade of each container it would change in any of the
-            deployments, or would undercut a waiting delivery of any of them;
-            then no deployment rolls out.
-        InternalServerError: If `ALLOWED_TAGS` isn't a regular expression.
+            deployments, or would undercut a waiting delivery of any of them
+            (the latter also with `PATCH_RELEASES_ONLY`); then no deployment
+            rolls out.
+        PatchReleaseRequired: With `PATCH_RELEASES_ONLY`, if the tag isn't a
+            patch release of each container it would change in any of the
+            deployments; then no deployment rolls out.
+        InternalServerError: If `ALLOWED_TAGS` isn't a regular expression, or
+            `PATCH_RELEASES_ONLY` has an unknown value.
     """
     _check_token()
     image_repo, image_tag = _notification()
@@ -606,7 +619,8 @@ def _notification() -> tuple[str, str]:
         BadRequest: If the tag is invalid, or the image name has a tag or a
             digest (which would be dropped).
         TagNotAllowed: If the tag doesn't match `ALLOWED_TAGS`.
-        InternalServerError: If `ALLOWED_TAGS` isn't a regular expression.
+        InternalServerError: If `ALLOWED_TAGS` isn't a regular expression, or
+            `PATCH_RELEASES_ONLY` has an unknown value.
     """
     # The API's validation ensures a JSON object with both fields
     body = cast(dict[str, str], request.json)
@@ -615,6 +629,8 @@ def _notification() -> tuple[str, str]:
         raise BadRequest
     if _has_tag_or_digest(image_name):
         raise BadRequest
+    # An unknown value refuses every notification, whatever its tag
+    _patch_releases_only()
     _check_allowed_tag(image_tag)
     return _parse_image(image_name)[0], image_tag
 
@@ -659,6 +675,26 @@ def _refuse_downgrades() -> bool:
         return False
     if value not in SETTING_ON:
         logger.error("REFUSE_DOWNGRADES has an unknown value; downgrades refused.")
+    return True
+
+
+def _patch_releases_only() -> bool:
+    """Tell whether only patch releases of the running version are accepted.
+
+    Returns:
+        Whether `PATCH_RELEASES_ONLY` is on (`true`, `1`, `yes` or `on`, in
+        any case), rather than off (`false`, `0`, `no`, `off` or empty).
+
+    Raises:
+        InternalServerError: For any other value, so that no tag is accepted
+            until it is fixed.
+    """
+    value = os.getenv("PATCH_RELEASES_ONLY", "").strip().lower()
+    if value in SETTING_OFF:
+        return False
+    if value not in SETTING_ON:
+        logger.error("PATCH_RELEASES_ONLY has an unknown value; all tags refused.")
+        raise InternalServerError
     return True
 
 
@@ -733,7 +769,60 @@ def _check_upgrade(changes: list[tuple[int, str, str]], image_tag: str) -> None:
             raise DowngradeRefused
 
 
-def _undercuts_waiting(key: tuple[str, str], image_tag: str) -> bool:
+def _is_patch_release(old_tag: str | None, new_tag: str) -> bool:
+    """Tell whether a new tag is a patch release of an old one.
+
+    Both must be stable releases with three segments, `X.Y.Z` (or `vX.Y.Z`),
+    of the same major and minor version, also for `0.Y.Z`. Pre-releases,
+    post-releases, tags with suffixes and other spellings (e.g., `1.2.01`) are
+    neither patch releases nor have any.
+
+    Args:
+        old_tag: Current tag, if any.
+        new_tag: Tag of the notification.
+
+    Returns:
+        Whether the new tag is an upgrade (see `_is_upgrade`) that changes
+        only the patch version.
+    """
+    if old_tag is None or not _is_upgrade(old_tag, new_tag):
+        return False
+    old, new = Version(old_tag), Version(new_tag)
+    return (
+        len(new.release) == 3
+        and old.release[:2] == new.release[:2]
+        # Nothing but the release segments, in their normal spelling
+        and old_tag.removeprefix("v") == old.base_version
+        and new_tag.removeprefix("v") == new.base_version
+    )
+
+
+def _check_patch_release(changes: list[tuple[int, str, str]], image_tag: str) -> None:
+    """Check that changes of containers are patch releases.
+
+    Args:
+        changes: Containers to change, each with its index, its current and
+            its new image.
+        image_tag: Tag of the notification.
+
+    Raises:
+        PatchReleaseRequired: If the tag isn't a patch release (see
+            `_is_patch_release`) of the current tag of each container to
+            change. A digest next to a tag doesn't count.
+    """
+    for _, old_image, _ in changes:
+        if not _is_patch_release(_parse_image(old_image)[1], image_tag):
+            logger.warning(
+                "Tag %s refused: no patch release of the running image %s.",
+                image_tag,
+                old_image,
+            )
+            raise PatchReleaseRequired
+
+
+def _undercuts_waiting(
+    key: tuple[str, str], image_tag: str, changes: list[tuple[int, str, str]]
+) -> bool:
     """Tell whether a notification would undercut a delivery that waits.
 
     A notification that would end or replace a delivery of the same
@@ -743,9 +832,17 @@ def _undercuts_waiting(key: tuple[str, str], image_tag: str) -> bool:
     The caller holds `_lock`, so that no delivery starts between this check
     and the replacement.
 
+    With `PATCH_RELEASES_ONLY`, a waiting delivery that is no patch release of
+    the deployment any more, e.g., after a rollback to an older minor version,
+    can't roll out, so it doesn't count. That is judged by the deployment as
+    the notification found it: if it changed since, a delivery may be dropped
+    that could still roll out, but each patch is checked anew.
+
     Args:
         key: Name of the deployment and canonical repository of the image.
         image_tag: Tag of the notification.
+        changes: Containers that the notification would change, each with its
+            index, its current and its new image.
 
     Returns:
         Whether a waiting delivery has another tag, of which this one is no
@@ -754,8 +851,19 @@ def _undercuts_waiting(key: tuple[str, str], image_tag: str) -> bool:
     delivery = _deliveries.get(key)
     if delivery is None or delivery.state != "waiting_for_image":
         return False
-    waiting_tag = _parse_image(delivery.image)[1]
-    return waiting_tag != image_tag and not _is_upgrade(waiting_tag, image_tag)
+    waiting_tag = cast(str, _parse_image(delivery.image)[1])
+    if waiting_tag == image_tag or _is_upgrade(waiting_tag, image_tag):
+        return False
+    if _patch_releases_only():
+        # Without changes, the containers have the notified tag
+        current_tags = [_parse_image(old_image)[1] for _, old_image, _ in changes] or [
+            image_tag
+        ]
+        return all(
+            tag == waiting_tag or _is_patch_release(tag, waiting_tag)
+            for tag in current_tags
+        )
+    return True
 
 
 def _managed_deployments() -> list[Any]:
@@ -830,8 +938,11 @@ def _plan_update(
         repository.
 
     Raises:
-        DowngradeRefused: With `REFUSE_DOWNGRADES`, if any change would be a
-            downgrade (see `_check_upgrade`).
+        DowngradeRefused: With `REFUSE_DOWNGRADES` only, if any change would be
+            a downgrade (see `_check_upgrade`).
+        PatchReleaseRequired: With `PATCH_RELEASES_ONLY`, if any change would
+            be other than to a patch release (see `_check_patch_release`).
+        InternalServerError: If `PATCH_RELEASES_ONLY` has an unknown value.
     """
     image = None
     changes = []
@@ -850,7 +961,10 @@ def _plan_update(
             image = new_image
     if image is None:
         return None
-    if _refuse_downgrades():
+    # The stricter check first: every patch release is an upgrade
+    if _patch_releases_only():
+        _check_patch_release(changes, image_tag)
+    elif _refuse_downgrades():
         _check_upgrade(changes, image_tag)
     return image, changes
 
@@ -865,10 +979,10 @@ def _start_deliveries(
     Each delivery plans its patch anew from the deployment as it is right
     before the patch (see `_deliver`); these plans are for the response. A
     deployment without changes ends an earlier delivery that still waits.
-    With `REFUSE_DOWNGRADES`, no delivery starts or ends if the notification
-    would undercut a waiting delivery of any of the deployments (see
-    `_undercuts_waiting`), checked under the same hold of `_lock` as the
-    replacements.
+    With `REFUSE_DOWNGRADES` or `PATCH_RELEASES_ONLY`, no delivery starts or
+    ends if the notification would undercut a waiting delivery of any of the
+    deployments (see `_undercuts_waiting`), checked under the same hold of
+    `_lock` as the replacements.
 
     Args:
         image_repo: Canonical repository of the image.
@@ -883,13 +997,18 @@ def _start_deliveries(
     Raises:
         DowngradeRefused: If the notification would undercut a waiting
             delivery.
+        InternalServerError: If `PATCH_RELEASES_ONLY` has an unknown value.
     """
-    refuse = _refuse_downgrades()
+    refuse = _refuse_downgrades() or _patch_releases_only()
     started = []
     with _lock:
         if refuse and any(
-            _undercuts_waiting((name, image_repo), image_tag) for name, _, _ in plans
+            _undercuts_waiting((name, image_repo), image_tag, changes)
+            for name, _, changes in plans
         ):
+            logger.warning(
+                "Tag %s refused: a delivery of another tag still waits.", image_tag
+            )
             raise DowngradeRefused
         for name, image, changes in plans:
             key = (name, image_repo)
@@ -961,9 +1080,11 @@ def _deliver(
     planned anew, so that containers added, removed or reordered, or patched
     by an older delivery, during the wait count; a deployment that no longer
     uses the repository fails the delivery, and so does one that would be a
-    downgrade by then, with `REFUSE_DOWNGRADES`. The Kubernetes API is called
-    outside the lock of the records, so that status reports don't wait for
-    it.
+    downgrade by then, with `REFUSE_DOWNGRADES`, or no patch release, with
+    `PATCH_RELEASES_ONLY`. The patch applies only if the containers still have
+    the images that were checked (see `_json_patch`). The Kubernetes API is
+    called outside the lock of the records, so that status reports don't wait
+    for it.
 
     Args:
         delivery: Record of this delivery.
@@ -1011,6 +1132,9 @@ def _deliver(
         # The deployment got a higher version during the wait
         logger.warning("Delivery refused, as it would be a downgrade.")
         _fail(delivery, DOWNGRADE_DETAIL)
+    except PatchReleaseRequired:
+        # The deployment got another version during the wait; already logged
+        _fail(delivery, PATCH_RELEASE_DETAIL)
     except Exception:
         logger.exception("Deployment could not be updated.")
         _fail(delivery, "Deployment could not be updated.")
