@@ -48,6 +48,10 @@ spec:
             - name: REFUSE_DOWNGRADES
               value: "true"
             {{- end }}
+            {{- if .Values.patchReleasesOnly }}
+            - name: PATCH_RELEASES_ONLY
+              value: "true"
+            {{- end }}
             {{- with .Values.allowedTags }}
             - name: ALLOWED_TAGS
               value: {{ . | quote }}

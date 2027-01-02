@@ -387,6 +387,12 @@ def test_list_limited_to_targets(client: Any, monkeypatch: pytest.MonkeyPatch) -
             "The tag isn't an upgrade of the deployment's; nothing changed.",
         ),
         (
+            "PATCH_RELEASES_ONLY",
+            "true",
+            "1.2.0",
+            "The tag isn't a patch release of the running version; nothing changed.",
+        ),
+        (
             "ALLOWED_TAGS",
             r"[0-9]+\.[0-9]+\.[0-9]+",
             "1.2.0rc1",
