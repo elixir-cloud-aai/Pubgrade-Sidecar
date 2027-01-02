@@ -20,16 +20,19 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def run_helm(settings: list[str]) -> "subprocess.CompletedProcess[str]":
+def run_helm(
+    settings: list[str], chart: Path = CHART
+) -> "subprocess.CompletedProcess[str]":
     """Render the chart.
 
     Args:
         settings: Values to set.
+        chart: Directory of the chart.
 
     Returns:
         The finished process.
     """
-    command = ["helm", "template", "sidecar", str(CHART), "--namespace", "tes"]
+    command = ["helm", "template", "sidecar", str(chart), "--namespace", "tes"]
     for setting in settings:
         command += ["--set", setting]
     # A fixed command, with values from the tests only
@@ -148,8 +151,35 @@ def test_free_values_are_accepted() -> None:
     )
 
 
+def test_parent_chart_can_enable_it(tmp_path: Path) -> None:
+    """Test that a parent chart can switch the chart on by Helm's `condition`."""
+    shutil.copytree(CHART, tmp_path / "charts" / "pubgrade-sidecar")
+    version = yaml.safe_load((CHART / "Chart.yaml").read_text("utf-8"))["version"]
+    parent = {
+        "apiVersion": "v2",
+        "name": "parent",
+        "version": "0.1.0",
+        "dependencies": [
+            {
+                "name": "pubgrade-sidecar",
+                "version": version,
+                "condition": "pubgrade-sidecar.enabled",
+            }
+        ],
+    }
+    (tmp_path / "Chart.yaml").write_text(yaml.safe_dump(parent), encoding="utf-8")
+    settings = ["enabled=true", *REQUIRED]
+    result = run_helm(
+        [f"pubgrade-sidecar.{setting}" for setting in settings], chart=tmp_path
+    )
+    assert result.returncode == 0, result.stderr
+    assert "kind: Deployment" in result.stdout
+
+
 def test_schema_describes_all_values() -> None:
     """Test that the schema knows the chart's values, and no others."""
+    # Mappings that are passed on, with any keys
+    free = {"resources", "podSecurityContext", "securityContext", "annotations"}
 
     def compare(schema: dict[str, Any], values: dict[str, Any]) -> None:
         """Compare the keys of a mapping whose keys are fixed.
@@ -158,14 +188,17 @@ def test_schema_describes_all_values() -> None:
             schema: Schema of the mapping.
             values: The chart's defaults for it.
         """
+        assert schema["additionalProperties"] is False
         known = schema["properties"]
-        assert set(known) - {"global"} == set(values)
+        assert set(known) == set(values)
         for key, value in values.items():
-            if known[key].get("additionalProperties") is False:
+            if isinstance(value, dict) and key not in free:
                 compare(known[key], value)
 
     schema = json.loads((CHART / "values.schema.json").read_text(encoding="utf-8"))
-    assert schema["additionalProperties"] is False
+    # Helm's own keys, which the chart doesn't read
+    for key in ("global", "enabled"):
+        del schema["properties"][key]
     compare(schema, yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8")))
 
 

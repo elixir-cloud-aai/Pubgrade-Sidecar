@@ -5,6 +5,10 @@
   "additionalProperties": false,
   "properties": {
     "global": {"type": "object"},
+    "enabled": {
+      "description": "Not read by this chart: for the `condition` of a parent chart",
+      "type": "boolean"
+    },
     "appName": {
       "type": "string",
       "maxLength": 63,

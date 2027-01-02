@@ -137,8 +137,9 @@ calls also answer 409 for a tag that isn't a patch release of the version of eac
 container it would change (`"detail": "The tag isn't a patch release of the
 running version; nothing changed."`), and a delivery fails with the same
 `detail` if that is so when its image is there. A delivery that still waits is
-protected as with `refuseDowngrades`, with the same answer, as long as it can
-still roll out.
+protected as with `refuseDowngrades`, with the same answer for a waiting delivery
+(`"detail": "A delivery of another tag still waits for its image, ..."`), as long
+as it can still roll out.
 
 Since version 3.0.0 of the API, errors are
 [problem details](https://www.rfc-editor.org/rfc/rfc9457)

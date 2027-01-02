@@ -70,9 +70,10 @@ List only what the sidecar has to update, and add an admission policy in your
 cluster if you need a stricter limit.
 All values are described in `deployment/values.yaml`. The chart refuses values
 that it doesn't know, with an error that names them, so that a misspelled
-setting, e.g., `refuseDowngrade`, isn't dropped silently. Values under `global`
-are ignored, and the keys under `resources`, the annotations and the security
-contexts are passed on unchecked.
+setting, for example `refuseDowngrade`, isn't dropped silently. Values under
+`global`, and `enabled` (for the `condition` of a parent chart), are ignored, and
+the keys under `resources`, the annotations and the security contexts are passed
+on unchecked.
 
 To change the token, update the Secret and restart the sidecar, which reads the
 token at start:
