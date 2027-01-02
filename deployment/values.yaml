@@ -32,7 +32,7 @@ refuseDowngrades: false
 # `0.Y.Z`) and a higher patch version than the current tag of each container
 # it changes; other notifications are answered with 409, and nothing changes.
 # Includes `refuseDowngrades`. The limit follows upgrades and rollbacks with
-# Helm by itself. Needs a sidecar image newer than 0.3.1: older ones ignore it
+# Helm by itself. Needs the sidecar image 0.4.0 or later: older ones ignore it
 # (see docs/deployment.md, "Following the running minor version")
 patchReleasesOnly: false
 
