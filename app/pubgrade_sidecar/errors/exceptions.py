@@ -23,6 +23,12 @@ DOWNGRADE_DETAIL = "The tag isn't an upgrade of the deployment's; nothing change
 PATCH_RELEASE_DETAIL = (
     "The tag isn't a patch release of the running version; nothing changed."
 )
+# Explanation of a refusal because of a delivery that still waits
+# (`WaitingDeliveryUndercut`), in the response only
+WAITING_DELIVERY_DETAIL = (
+    "A delivery of another tag still waits for its image, and this tag isn't "
+    "an upgrade of it; nothing changed."
+)
 
 
 class ImageUnavailable(NotFound):
@@ -55,10 +61,9 @@ class ImageRepositoryMismatch(Conflict):
 class DowngradeRefused(Conflict):
     """Raised when a notification isn't an upgrade.
 
-    With `REFUSE_DOWNGRADES`: its tag isn't a higher version than the current
-    tag of each container it would change, or than the tag of a delivery that
-    still waits, or one of these tags isn't a version. With
-    `PATCH_RELEASES_ONLY`: only for a delivery that still waits.
+    Only with `REFUSE_DOWNGRADES`: its tag isn't a higher version than the
+    current tag of each container it would change, or one of these tags isn't
+    a version.
     """
 
     pass
@@ -70,6 +75,17 @@ class PatchReleaseRequired(Conflict):
     Only with `PATCH_RELEASES_ONLY`: its tag isn't a higher patch release of
     the same minor version as the current tag of each container it would
     change, or one of these tags isn't a stable release `X.Y.Z`.
+    """
+
+    pass
+
+
+class WaitingDeliveryUndercut(Conflict):
+    """Raised when a notification would undercut a delivery that still waits.
+
+    With `REFUSE_DOWNGRADES` or `PATCH_RELEASES_ONLY`: a delivery of the same
+    image repository waits for the image of another tag, of which the
+    notification's tag isn't an upgrade.
     """
 
     pass
@@ -136,6 +152,11 @@ exceptions = {
         "title": "Conflict",
         "status": 409,
         "detail": PATCH_RELEASE_DETAIL,
+    },
+    WaitingDeliveryUndercut: {
+        "title": "Conflict",
+        "status": 409,
+        "detail": WAITING_DELIVERY_DETAIL,
     },
     TagNotAllowed: {
         "title": "Conflict",

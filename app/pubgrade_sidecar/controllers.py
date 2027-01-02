@@ -37,6 +37,7 @@ from pubgrade_sidecar.errors.exceptions import (
     PatchReleaseRequired,
     TagNotAllowed,
     Unauthorized,
+    WaitingDeliveryUndercut,
 )
 
 namespace = os.getenv("NAMESPACE", "pubgrade_sidecar")
@@ -522,9 +523,10 @@ def updateDeployment(deployment_name: str) -> tuple[Response, int]:
             repository.
         TagNotAllowed: If the tag doesn't match `ALLOWED_TAGS`.
         DowngradeRefused: With `REFUSE_DOWNGRADES`, if the tag isn't an
-            upgrade of each container it would change (see `_check_upgrade`),
-            or would undercut a waiting delivery (see `_undercuts_waiting`);
-            the latter also with `PATCH_RELEASES_ONLY`.
+            upgrade of each container it would change (see `_check_upgrade`).
+        WaitingDeliveryUndercut: With `REFUSE_DOWNGRADES` or
+            `PATCH_RELEASES_ONLY`, if the tag would undercut a waiting
+            delivery (see `_undercuts_waiting`).
         PatchReleaseRequired: With `PATCH_RELEASES_ONLY`, if the tag isn't a
             patch release of each container it would change (see
             `_check_patch_release`).
@@ -575,9 +577,11 @@ def updateDeployments() -> tuple[Response, int]:
         TagNotAllowed: If the tag doesn't match `ALLOWED_TAGS`.
         DowngradeRefused: With `REFUSE_DOWNGRADES`, if the tag isn't an
             upgrade of each container it would change in any of the
-            deployments, or would undercut a waiting delivery of any of them
-            (the latter also with `PATCH_RELEASES_ONLY`); then no deployment
-            rolls out.
+            deployments; then no deployment rolls out.
+        WaitingDeliveryUndercut: With `REFUSE_DOWNGRADES` or
+            `PATCH_RELEASES_ONLY`, if the tag would undercut a waiting
+            delivery of any of the deployments (see `_undercuts_waiting`);
+            then no deployment rolls out.
         PatchReleaseRequired: With `PATCH_RELEASES_ONLY`, if the tag isn't a
             patch release of each container it would change in any of the
             deployments; then no deployment rolls out.
@@ -659,6 +663,7 @@ def _check_allowed_tag(image_tag: str) -> None:
         logger.error("ALLOWED_TAGS is no regular expression; all tags refused.")
         raise InternalServerError from None
     if not allowed.fullmatch(image_tag):
+        logger.warning("Tag %s refused: it doesn't match ALLOWED_TAGS.", image_tag)
         raise TagNotAllowed
 
 
@@ -766,6 +771,11 @@ def _check_upgrade(changes: list[tuple[int, str, str]], image_tag: str) -> None:
     """
     for _, old_image, _ in changes:
         if not _is_upgrade(_parse_image(old_image)[1], image_tag):
+            logger.warning(
+                "Tag %s refused: no upgrade of the running image %s.",
+                image_tag,
+                old_image,
+            )
             raise DowngradeRefused
 
 
@@ -995,7 +1005,7 @@ def _start_deliveries(
         The plans of the deployments whose delivery started.
 
     Raises:
-        DowngradeRefused: If the notification would undercut a waiting
+        WaitingDeliveryUndercut: If the notification would undercut a waiting
             delivery.
         InternalServerError: If `PATCH_RELEASES_ONLY` has an unknown value.
     """
@@ -1009,7 +1019,7 @@ def _start_deliveries(
             logger.warning(
                 "Tag %s refused: a delivery of another tag still waits.", image_tag
             )
-            raise DowngradeRefused
+            raise WaitingDeliveryUndercut
         for name, image, changes in plans:
             key = (name, image_repo)
             # Last in the order of the records, as the newest notification
@@ -1129,8 +1139,7 @@ def _deliver(
         logger.warning("Image %s:%s isn't available%s.", image_repo, image_tag, suffix)
         _fail(delivery, f"Image not available, or its registry not reachable{suffix}.")
     except DowngradeRefused:
-        # The deployment got a higher version during the wait
-        logger.warning("Delivery refused, as it would be a downgrade.")
+        # The deployment got a higher version during the wait; already logged
         _fail(delivery, DOWNGRADE_DETAIL)
     except PatchReleaseRequired:
         # The deployment got another version during the wait; already logged

@@ -17,6 +17,7 @@ from pubgrade_sidecar.errors.exceptions import (
     DowngradeRefused,
     PatchReleaseRequired,
     TagNotAllowed,
+    WaitingDeliveryUndercut,
 )
 
 TOKEN = "test-token"
@@ -309,6 +310,7 @@ def test_downgrade_refused(
     mock_patch: MagicMock,
     app: Flask,
     refuse: None,
+    caplog: pytest.LogCaptureFixture,
     current: str | None,
     tag: str,
 ) -> None:
@@ -320,11 +322,17 @@ def test_downgrade_refused(
     else:
         image = f"{REPOSITORY}:{current}"
     deployments = {"tesk-api": deployment("tesk-api", [image])}
-    with patch(READ, new=reader(deployments)), pytest.raises(DowngradeRefused):
+    with (
+        caplog.at_level(logging.WARNING),
+        patch(READ, new=reader(deployments)),
+        pytest.raises(DowngradeRefused),
+    ):
         notify_one(app, tag)
     mock_patch.assert_not_called()
     mock_check.assert_not_called()
     assert not controllers._deliveries
+    assert f"Tag {tag} refused" in caplog.text
+    assert image in caplog.text
 
 
 @patch(PATCH)
@@ -507,7 +515,7 @@ def test_waiting_delivery_not_undercut(
         assert notify_one(app, "2.0.0")[1] == 202
         waiting = controllers._deliveries[("tesk-api", REPOSITORY)]
         if code is None:
-            with pytest.raises(DowngradeRefused):
+            with pytest.raises(WaitingDeliveryUndercut):
                 notify(app, tag)
             assert controllers._deliveries[("tesk-api", REPOSITORY)] is waiting
         else:
@@ -534,7 +542,7 @@ def test_waiting_delivery_refuses_all_deployments(
         assert notify_one(app, "2.0.0")[1] == 202
         waiting = controllers._deliveries[("tesk-api", REPOSITORY)]
         # tesk-worker would upgrade, but tesk-api has 2.0.0 waiting
-        with pytest.raises(DowngradeRefused):
+        with pytest.raises(WaitingDeliveryUndercut):
             notify_all(app, "1.1.0")
     assert controllers._deliveries == {("tesk-api", REPOSITORY): waiting}
     assert len(executor.pending) == 1
@@ -643,16 +651,18 @@ def test_other_tag_refused(
     mock_patch: MagicMock,
     app: Flask,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     notify: Any,
     pattern: str,
     tag: str,
 ) -> None:
     """Test that a tag that doesn't match changes nothing and needs no cluster."""
     monkeypatch.setenv("ALLOWED_TAGS", pattern)
-    with pytest.raises(TagNotAllowed):
+    with caplog.at_level(logging.WARNING), pytest.raises(TagNotAllowed):
         notify(app, tag)
     mock_read.assert_not_called()
     mock_patch.assert_not_called()
+    assert f"Tag {tag} refused" in caplog.text
 
 
 @patch(READ)
@@ -923,7 +933,7 @@ def test_patch_only_notifications_do_not_add_up(
         with pytest.raises(PatchReleaseRequired):
             notify(app, "1.3.0")
         for tag in ("1.2.0", "1.2.1"):
-            with pytest.raises(DowngradeRefused):
+            with pytest.raises(WaitingDeliveryUndercut):
                 notify(app, tag)
             assert f"Tag {tag} refused" in caplog.text
         assert controllers._deliveries[("tesk-api", REPOSITORY)] is waiting
